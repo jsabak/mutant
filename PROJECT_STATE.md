@@ -1,12 +1,12 @@
 # Project state — living handoff
 
-**Status:** M0 through M3 are complete locally as of 2026-11-30. Windows and Ubuntu WSL2 verified the five initial operators, and the installed MVP reproduced all seven inventory verdicts plus a native extension.
+**Status:** M0 through M4 are complete. [MUTANT 0.1.0](https://github.com/jsabak/mutant/releases/tag/v0.1.0) was published on 2026-12-01 after hosted Windows and Ubuntu checks passed.
 
 **Product name:** MUTANT — MUTANT Uncovers Testware Assumptions Nobody Tested. Primary brand color: `#D17000`. The owner selected `mutant` 0.1.0, Apache-2.0 and the public GitHub repository `jsabak/mutant`. The source release includes both [mascot variants](assets/branding/README.md).
 
 ## Current milestone
 
-M4 — local release candidate verified and publication approved subject to passing the hosted checks. The release includes native CI and monthly Dependabot configuration. See the [verification record](evidence/M4-verification.md) and [publication decision](evidence/M4-owner-review.md).
+M4 — published and verified. GitHub protects `main` with pull requests and the required `PR quality gate`. Private vulnerability reporting is enabled, and Dependabot checks for Python and GitHub Actions updates monthly. See the [verification record](evidence/M4-verification.md) and [publication decision](evidence/M4-owner-review.md).
 
 ## Accepted constraints
 
@@ -15,11 +15,6 @@ ADR-0001 (scope), ADR-0002 (immutable SUT / incoming browser observations), ADR-
 ## Results and evidence
 
 The [live checkout](research/classified_checkout.py) has separate [classification](evidence/M1-live.md) and [runner safety](evidence/M1-safety.md) records. The [M2 results](evidence/M2.md) cover the testware operators and cross-root reproduction. The [M3 results](evidence/M3.md) cover offline wheel installation, reproduction, reports, the independent mutation gate and release limits.
-
-## Open decisions
-
-- Verify the hosted PR quality gate and make it mandatory on `main`.
-- Publish the verified `v0.1.0` release assets after the hosted checks pass.
 
 ## Next-session handoff format
 
