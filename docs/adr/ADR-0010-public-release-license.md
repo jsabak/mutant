@@ -17,4 +17,4 @@ The user supplied the GitHub repository. The PyPI distribution with the same nam
 
 ## Evidence and follow-up
 
-The [owner decision packet](../../evidence/M4-owner-review.md) records the selected release and the remaining publication approval. See the [third-party record](../THIRD_PARTY.md) and [local MVP verification](../../evidence/M3.md).
+The [owner decision packet](../../evidence/M4-owner-review.md) records the selected release and the conditional publication approval. See the [third-party record](../THIRD_PARTY.md) and [local MVP verification](../../evidence/M3.md).

@@ -13,3 +13,5 @@ Date 2026-12-01. A-21, risk tier R2. The scope was the clean candidate and the p
 | QG-10 | [Publication decision](M4-owner-review.md). | Owner approved publication after the hosted gates pass. |
 
 The package builder validates both the package metadata and expected file sets. The source distribution contains the two canonical mascot files. The wheel contains the Python runtime, report schema and license files. The release archives are generated from a Git export so extra local files cannot enter the build. Archive hashes and the exact local source commit are recorded alongside the release files.
+
+The first hosted run failed in checkout on both platforms because the pinned action could not fetch the SHA-256 commit. The workflow pins the signed v6.0.3 commit with upstream SHA-256 support. [Failed run](https://github.com/jsabak/mutant/actions/runs/46642232266) · [Checkout fix](https://github.com/actions/checkout/releases/tag/v6.0.3)
