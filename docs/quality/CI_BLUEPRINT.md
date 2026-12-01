@@ -1,6 +1,6 @@
 # Continuous integration
 
-The [foundation workflow](../../.github/workflows/foundation.yml) runs the fast checks and native consumer on Windows and Linux. It provisions pinned Gauge and Chromium and uses a fresh offline install for the [consumer check](../CONSUMER.md). The `PR quality gate` job fails when any upstream job fails or is skipped. Require that check on `main` after confirming its name in an actual hosted run.
+The [foundation workflow](../../.github/workflows/foundation.yml) runs the fast checks and native consumer on Windows and Ubuntu 24.04 with CPython 3.12.4. It provisions pinned Gauge and Chromium and uses a fresh offline install for the [consumer check](../CONSUMER.md). The `PR quality gate` job fails when any upstream job fails or is skipped. Require that check on `main` after confirming its name in an actual hosted run.
 
 | Job | Trigger | Required checks / details |
 |---|---|---|
