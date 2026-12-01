@@ -1,0 +1,3 @@
+# Historical research toolchain, CPython 3.12 on Windows/Linux x64.
+-r requirements-dev.txt
+-r requirements-gauge-base.txt

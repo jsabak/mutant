@@ -1,0 +1,65 @@
+schema_version = 1
+spec = "specs/inventory.spec"
+steps = ["step_impl/__init__.py", "step_impl/inventory.py", "step_impl/stock_helper.py"]
+
+[application]
+html = "application/index.html"
+response = "application/inventory.json"
+path = "/api/inventory"
+
+[limits]
+seconds = 360
+max_mutants = 7
+experiment_seconds = 90
+
+[[experiments]]
+scenario = "Stock count"
+operator = "behavior.http.json.replace"
+probe = { field = "stock", locator = "#stock", original = 7, changed = 12 }
+oracle = { step = 'Stock count is "7"', member = "step_impl/inventory.py", function = "stock_count", failure = "Expected stock 7, observed 12" }
+
+[[experiments]]
+scenario = "Stock status"
+operator = "behavior.http.json.replace"
+probe = { field = "stock", locator = "#stock", original = 7, changed = 12 }
+oracle = { step = 'Stock status is "ready"', member = "step_impl/inventory.py", function = "stock_status", failure = "Expected status ready, observed unavailable" }
+
+[[experiments]]
+scenario = "Reorder level"
+operator = "behavior.http.json.replace"
+probe = { field = "reorder", locator = "#reorder", original = 3, changed = 5 }
+oracle = { step = 'Reorder level is "3"', member = "step_impl/inventory.py", function = "reorder_level", failure = "Expected reorder level 3, observed 5" }
+
+[[experiments]]
+scenario = "Stock count"
+operator = "gauge.step.remove"
+member = "specs/inventory.spec"
+scope = "Stock count"
+site = "Confirm the inventory is visible"
+probe = { field = "stock", locator = "#stock", original = 7, changed = 12 }
+
+[[experiments]]
+scenario = "Stock count"
+operator = "gauge.arg.replace"
+member = "specs/inventory.spec"
+scope = "Stock count"
+site = 'Stock count is "7"'
+replacement = "12"
+probe = { field = "stock", locator = "#stock", original = 7, changed = 12 }
+oracle = { step = 'Stock count is "7"', member = "step_impl/inventory.py", function = "stock_count", failure = "Expected stock 12, observed 7" }
+
+[[experiments]]
+scenario = "Stock helper"
+operator = "python.pw.action.remove"
+member = "step_impl/stock_helper.py"
+scope = "check_stock"
+site = "#status"
+probe = { field = "stock", locator = "#stock", original = 7, changed = 12 }
+
+[[experiments]]
+scenario = "Stock helper"
+operator = "python.pw.assert.invert"
+member = "step_impl/stock_helper.py"
+scope = "check_stock"
+site = "#stock"
+probe = { field = "stock", locator = "#stock", original = 7, changed = 12 }

@@ -1,0 +1,3 @@
+# Resume prompt for a fresh Codex conversation
+
+Read `AGENTS.md`, `PROJECT_STATE.md`, the ADR registry, roadmap and evidence index. Inspect actual Git status, history and available evidence; verify state rather than relying on prior model memory. Identify the next unblocked slice and acceptance IDs. Protect unrelated changes. Apply Costs of Quality, risk tiers and gates. Continue implementation autonomously within the approved scope; don't restart research already supported by evidence or repeat answered questions. Record real results, commit coherent changes locally, update state and next action. Escalate only consolidated mandatory owner decisions or unresolved material risk. No public action without concrete approval. All communication English.

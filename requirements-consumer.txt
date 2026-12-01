@@ -1,0 +1,6 @@
+# Local consumer toolchain, CPython 3.12 on Windows/Linux x64.
+-r requirements-python-base.txt
+-r requirements-gauge-base.txt
+playwright==1.65.2 \
+    --hash=sha256:d0aec9e1c97b6f497f3d9f2ad6e1b7f299968e61239d71f100298b0690f3c776 \
+    --hash=sha256:58932d35f56767ab7ebcdd3d4a733bfb3e62a1a5bc43c08e28b9fa9b3e61cf33

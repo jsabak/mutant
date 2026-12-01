@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Synthetic inventory</title>
+<h1>Synthetic inventory</h1>
+<p>Stock <span id="stock"></span></p>
+<p>Reorder point <span id="reorder"></span></p>
+<p>Status <span id="status"></span></p>
+<script>
+fetch("/api/inventory").then(response => response.json()).then(data => {
+  for (const field of ["stock", "reorder", "status"]) {
+    document.getElementById(field).textContent = data[field];
+  }
+});
+</script>
