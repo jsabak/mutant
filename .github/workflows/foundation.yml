@@ -1,0 +1,137 @@
+name: Foundation
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  fast:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12.4'
+      - run: >-
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-dev.txt
+      - run: python scripts/check_seed.py
+      - run: python scripts/check_foundation.py
+  package:
+    name: Native consumer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12.4'
+      - run: >-
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-consumer.txt
+      - shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'mutant-native'
+          python scripts/setup_gauge.py $stage
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $stage 'bin')
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value @(
+            "MUTANT_CI=$stage"
+            "GAUGE_HOME=$(Join-Path $stage 'gauge-home')"
+            "PLAYWRIGHT_BROWSERS_PATH=$(Join-Path $stage 'browsers')"
+          )
+      - name: Provision Chromium
+        run: python -m playwright install --with-deps chromium --only-shell
+      - name: Stage locked Python wheels
+        shell: pwsh
+        run: >-
+          python -m pip download --only-binary=:all: --require-hashes
+          -r requirements-consumer.txt --dest (Join-Path $env:MUTANT_CI 'wheelhouse')
+      - name: Verify the release from a clean offline environment
+        shell: pwsh
+        env:
+          PIP_NO_INDEX: '1'
+        run: |
+          $stage = $env:MUTANT_CI
+          $env:SOURCE_DATE_EPOCH = git show -s --format=%ct HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dist = Join-Path $stage 'dist'
+          python scripts/build_local.py $dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $venv = Join-Path $stage 'venv'
+          python -m venv $venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $consumer = Join-Path $venv $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
+          & $consumer -m pip install --no-index --find-links (Join-Path $stage 'wheelhouse') --require-hashes -r requirements-consumer.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $consumer -m pip install --no-index --no-build-isolation --no-deps --require-hashes --find-links $stage -r requirements-gauge-runner.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $wheel = Get-ChildItem -LiteralPath $dist -Filter '*.whl' -File | Select-Object -First 1
+          & $consumer -m pip install --no-index --no-deps $wheel.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $consumer -m pip check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/check_consumer.py --python $consumer --work (Join-Path $stage 'work') --artifacts (Join-Path $stage 'evidence')
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $consumer -I scripts/check_web_boundary.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $source = Get-ChildItem -LiteralPath $dist -Filter '*.tar.gz' -File | Select-Object -First 1
+          & $consumer -m pip install --no-index --no-build-isolation --no-deps --force-reinstall $source.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $consumer -I -m mutant.cli --help
+          exit $LASTEXITCODE
+  assurance:
+    name: Security and self-assurance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
+        with:
+          python-version: '3.12.4'
+      - run: >-
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-quality.txt
+      - run: python -m bandit -r mutant research scripts examples --severity-level medium
+      # In --disable-pip mode, pip-audit 2.9.0 does not follow nested -r entries.
+      - run: >-
+          python -m pip_audit --strict --disable-pip --require-hashes
+          -r requirements-consumer.txt -r requirements-python-base.txt
+          -r requirements-gauge-base.txt -r requirements-gauge-runner.txt
+      - name: Scan tracked history
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --max-time 60 \
+            --output "$archive" 'https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz'
+          printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner --log-opts='--all' .
+      - run: python scripts/check_self_assurance.py "${{ runner.temp }}/mutant-self-assurance"
+  required:
+    name: PR quality gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    if: always()
+    needs: [fast, package, assurance]
+    env:
+      FAST: ${{ needs.fast.result }}
+      PACKAGE: ${{ needs.package.result }}
+      ASSURANCE: ${{ needs.assurance.result }}
+    steps:
+      - shell: bash
+        run: test "$FAST" = success && test "$PACKAGE" = success && test "$ASSURANCE" = success

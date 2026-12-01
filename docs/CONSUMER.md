@@ -1,0 +1,56 @@
+# Run MUTANT with a local synthetic Gauge project
+
+The local package runs two unmodified controls before each intervention and records results separately for response, spec and test-code experiments. It serves the fixed synthetic inputs on loopback and uses no AI service.
+
+## Install the local build
+
+Use CPython 3.12.4, Gauge CLI 1.6.35 with Python plugin 0.5.1, GetGauge 0.5.1, and Playwright 1.65.2 with Chrome Headless Shell 159.0.8154.6. Follow the [Gauge CLI, plugin and GetGauge setup](../research/README.md), using the consumer lock below for the Python dependencies. Run the setup with network access before starting the local campaign.
+
+```text
+python -m pip install --only-binary=:all: --require-hashes -r requirements-consumer.txt
+python -m playwright install chromium --only-shell
+python scripts/build_local.py .quality/local-dist
+python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.1.0-py3-none-any.whl
+```
+
+Use the wheel built from this repository or the verified wheel from its GitHub release. The `mutant` project on PyPI belongs to a different tool. Supply the preinstalled browser path through `PLAYWRIGHT_BROWSERS_PATH` when needed. For an isolated Linux host library directory, pass `--browser-libs DIRECTORY` to `doctor`, `run` and `replay`.
+
+## Run and replay an experiment
+
+Use the [inventory fixture](../examples/inventory/campaign.toml) with the installed command from the repository root. Choose fresh paths outside the consumer project with existing parent directories.
+
+```text
+mutant doctor --project examples/inventory
+mutant plan --project examples/inventory --output inventory-plan.json
+mutant run --project examples/inventory --plan-file inventory-plan.json --output-dir inventory-run
+mutant report --input inventory-run/report.json --output inventory-review.html
+```
+
+Read the experiment IDs from `inventory-plan.json` or `report.json`. To replay, pass one of those IDs to `mutant replay --project examples/inventory --plan-file inventory-plan.json --mutant ID --output-dir inventory-replay`. An edit to any declared input invalidates the plan before native execution. Replay uses fresh controls and preserves the per-trial deadline.
+
+The [JSON schema](../mutant/report-v1.schema.json) describes the versioned report. The HTML shows the same dispositions, reasons and family metrics. `evidence.jsonl` contains scenario identity, the selected path and response-field pointer, corroborated browser version and payload digests, and testware edit digests. Native stack text and arbitrary payloads stay out of these artifacts.
+
+The conditional rate uses `DETECTED / (DETECTED + SURVIVED)` in each family. Activation and conclusive coverage use all planned entries, including pending and excluded entries. A missing denominator has no rate.
+
+## Adapt your synthetic project
+
+Declare one Gauge spec, an explicit `step_impl/__init__.py` and the Python step modules. Use a simple Markdown spec with unique headings, ordinary steps and quoted literal arguments. Gauge validates original and variant bindings. Use a dedicated synchronous Playwright module with one typed helper and literal locators for Python edits.
+
+Use `mutant.instrumentation.observed_page(browser)` around the page interaction in your browser setup. The hook opens a fresh context and observes the configured DOM field. Add an after-step hook that calls `record_gauge_step`. Wrap the selected Python helper with `run_playwright_helper(helper, page)` to prove that the copied function ran. The [example step definitions](../examples/inventory/step_impl/inventory.py) show the three hooks. For response mutations, associate the relevant Gauge step, source file, unique Python assertion and expected failure text with the intervention.
+
+Supply immutable HTML and JSON bytes for the local server. The browser reads the page and one exact bodyless GET for the response. Behavior changes replace one top-level integer and require evidence that the DOM displayed it. The adapter blocks further HTTP routes and keeps WebSockets local. Run trusted synthetic projects and fixture code that you own. Native Python test code executes with the caller's permissions. The synthetic runtime excludes remote targets, extra Gauge plugins, external fixture assets, Gauge concepts and tables, and async Playwright.
+
+## Limits, CI and extensions
+
+Set `seconds`, `experiment_seconds` and `max_mutants` in the `[limits]` table. An incomplete report retains pending IDs. Native cleanup can run after a deadline. An active output watchdog polls native captures and interrupts excessive output.
+
+Configure explicit per-family thresholds with `[thresholds.behavior]`, `[thresholds.spec]` or `[thresholds.test_code]`. Values from zero to one are accepted for `detection_rate`, `activation_coverage` and `conclusive_coverage`.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Completed, with any configured thresholds met |
+| 1 | Threshold failed |
+| 2 | Invalid input or environment |
+| 3 | Campaign stopped with pending experiments |
+
+Register a local Python `ArgumentOperator` with a unique ID, integer version and pure function that changes one quoted Gauge argument. Pass its `OperatorRegistry` to `load_project`. The built-in planner checks syntax and the native runner checks binding. The configuration names only a registered identifier. See the [extension script](../examples/run_inventory_extension.py) and [its declaration](../examples/inventory/extension.toml).

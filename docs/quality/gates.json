@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "purpose": "Seed policy; null commands must be implemented or explicitly mapped during development. Not an execution result.",
+  "gates": [
+    {
+      "id": "QG-00",
+      "name": "Seed integrity",
+      "required_from": "M0",
+      "frequency": "every change",
+      "type": "deterministic",
+      "command": "python scripts/check_seed.py"
+    },
+    {
+      "id": "QG-01",
+      "name": "Foundation and static checks",
+      "required_from": "M0",
+      "frequency": "every change / PR",
+      "type": "deterministic",
+      "command": "python scripts/check_foundation.py"
+    },
+    {
+      "id": "QG-02",
+      "name": "Core unit and contract checks",
+      "required_from": "M1",
+      "frequency": "affected changes / PR",
+      "type": "deterministic",
+      "command": "python -m unittest discover -s tests -v"
+    },
+    {
+      "id": "QG-03",
+      "name": "Operator validity",
+      "required_from": "M1",
+      "frequency": "affected changes / PR",
+      "type": "deterministic",
+      "command": "python research/multilayer_checkout.py"
+    },
+    {
+      "id": "QG-04",
+      "name": "Runtime integration",
+      "required_from": "M1",
+      "frequency": "relevant changes / PR",
+      "type": "deterministic",
+      "command": "python research/classified_checkout.py"
+    },
+    {
+      "id": "QG-05",
+      "name": "Safety and security",
+      "required_from": "M1",
+      "frequency": "PR / release",
+      "type": "deterministic",
+      "command": null
+    },
+    {
+      "id": "QG-06",
+      "name": "Coverage and independent self-mutation",
+      "required_from": "M3",
+      "frequency": "milestone / release",
+      "type": "deterministic",
+      "command": "python scripts/check_self_assurance.py .quality/self-assurance"
+    },
+    {
+      "id": "QG-07",
+      "name": "Distribution and portability",
+      "required_from": "M3",
+      "frequency": "MVP / release",
+      "type": "deterministic",
+      "command": "python scripts/build_local.py .quality/local-dist"
+    },
+    {
+      "id": "QG-08",
+      "name": "Independent AI appraisal",
+      "required_from": "M1",
+      "frequency": "risk-based / milestone",
+      "type": "review",
+      "command": null
+    },
+    {
+      "id": "QG-09",
+      "name": "Release integrity",
+      "required_from": "M4",
+      "frequency": "release",
+      "type": "deterministic_and_review",
+      "command": null
+    },
+    {
+      "id": "QG-10",
+      "name": "Publication authorization",
+      "required_from": "M4",
+      "frequency": "release",
+      "type": "owner_approval",
+      "command": null
+    }
+  ],
+  "proposed_thresholds": {
+    "core_branch_coverage_percent": 90,
+    "classifier_branch_coverage_percent": 95,
+    "scoped_core_mutation_score_percent": 80,
+    "critical_surviving_mutants_allowed": 0
+  }
+}

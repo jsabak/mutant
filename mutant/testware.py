@@ -1,0 +1,324 @@
+"""Plan one byte-preserving edit in the supported Gauge and Playwright subsets."""
+
+import ast
+import hashlib
+import io
+import re
+import tokenize
+from dataclasses import asdict, dataclass
+from enum import StrEnum
+
+from .identity import canonical_id
+from .workspace import SOURCE_LIMIT, relative_member
+
+
+class Operator(StrEnum):
+    GAUGE_REMOVE = "gauge.step.remove"
+    GAUGE_ARGUMENT = "gauge.arg.replace"
+    PLAYWRIGHT_REMOVE = "python.pw.action.remove"
+    PLAYWRIGHT_INVERT = "python.pw.assert.invert"
+
+
+class UnsupportedTestware(ValueError):
+    """The declared site is outside the unambiguous supported grammar."""
+
+
+@dataclass(frozen=True)
+class Target:
+    operator: Operator
+    member: str
+    scope: str
+    site: str
+    replacement: str | None = None
+
+
+@dataclass(frozen=True)
+class Plan:
+    target: Target
+    line: int
+    start: int
+    end: int
+    original: bytes
+    replacement: bytes
+    before: str
+    after: str
+    scenario_line: int | None
+
+    @property
+    def id(self) -> str:
+        return canonical_id(
+            [1, asdict(self.target), self.before, self.after, self.start, self.end]
+        )
+
+
+def _hash(body: bytes) -> str:
+    return hashlib.sha256(body).hexdigest()
+
+
+_TITLE = r"[\w](?:[\w .-]*[\w.-])?"
+_STEP = r'(?:[\w .!?(),:\x27-]|"[\w .,!?:-]+")+'
+_ARGUMENT = re.compile(r'"([\w .,!?:-]+)"')
+
+
+def _gauge_scenarios(
+    source: str,
+) -> dict[str, tuple[int, list[tuple[int, int, str, str]]]]:
+    scenarios: dict[str, tuple[int, list[tuple[int, int, str, str]]]] = {}
+    steps: list[tuple[int, int, str, str]] = []
+    title = False
+    offset = 0
+    for line, raw in enumerate(source.splitlines(keepends=True), 1):
+        body = raw.rstrip("\r\n")
+        if not body:
+            pass
+        elif not title and re.fullmatch(rf"# {_TITLE}", body):
+            title = True
+        elif title and re.fullmatch(rf"## {_TITLE}", body):
+            name = body[3:]
+            if name in scenarios or (scenarios and not steps):
+                raise UnsupportedTestware("Duplicate or empty Gauge scenario")
+            steps = []
+            scenarios[name] = (line, steps)
+        elif scenarios and re.fullmatch(rf"\* {_STEP}", body):
+            step = body[2:]
+            if step != step.strip() or not step[0].isalnum():
+                raise UnsupportedTestware("Unsupported Gauge step syntax")
+            steps.append((line, offset, raw, step))
+        else:
+            raise UnsupportedTestware("Unsupported Gauge spec syntax")
+        offset += len(raw.encode())
+
+    if not scenarios or not steps:
+        raise UnsupportedTestware("Missing or empty Gauge scenario")
+    return scenarios
+
+
+def gauge_selection(source: bytes, scenario: str) -> tuple[int, tuple[str, ...]]:
+    scenarios = _gauge_scenarios(_decode(source))
+    if scenario not in scenarios:
+        raise UnsupportedTestware("The selected Gauge scenario is missing")
+    heading, steps = scenarios[scenario]
+    return heading, tuple(step[3] for step in steps)
+
+
+def _gauge_edit(source: str, target: Target) -> tuple[int, int, int, bytes, int]:
+    scenarios = _gauge_scenarios(source)
+    if target.scope not in scenarios:
+        raise UnsupportedTestware("The selected Gauge scenario is missing")
+    heading, steps = scenarios[target.scope]
+    matches = [step for step in steps if step[3] == target.site]
+    if len(matches) != 1:
+        raise UnsupportedTestware("Gauge step must select one exact occurrence")
+    line, offset, raw, step = matches[0]
+    if target.operator is Operator.GAUGE_REMOVE:
+        if len(steps) == 1:
+            raise UnsupportedTestware("Gauge deletion would leave an empty scenario")
+        return line, offset, offset + len(raw.encode()), b"", heading
+    arguments = list(_ARGUMENT.finditer(step))
+    replacement = target.replacement
+    if (
+        len(arguments) != 1
+        or replacement is None
+        or _ARGUMENT.fullmatch(f'"{replacement}"') is None
+        or replacement == arguments[0][1]
+    ):
+        raise UnsupportedTestware("Gauge replacement requires one changed literal")
+    argument = arguments[0]
+    start = offset + len(("* " + step[: argument.start(1)]).encode())
+    return line, start, start + len(argument[1].encode()), replacement.encode(), heading
+
+
+def _python_body(module: ast.Module, scope: str) -> list[ast.stmt]:
+    imports, *definitions = module.body
+    if not (
+        isinstance(imports, ast.ImportFrom)
+        and imports.module == "playwright.sync_api"
+        and imports.level == 0
+        and {(name.name, name.asname) for name in imports.names}
+        == {("Page", None), ("expect", None)}
+        and len(imports.names) == 2
+        and len(definitions) == 1
+    ):
+        raise UnsupportedTestware("Expected a dedicated synchronous Playwright module")
+    (function,) = definitions
+    if not isinstance(function, ast.FunctionDef):
+        raise UnsupportedTestware("Expected a synchronous Playwright function")
+    args = function.args
+    if (
+        function.name != scope
+        or function.decorator_list
+        or function.type_params
+        or (
+            function.returns is not None
+            and not (
+                isinstance(function.returns, ast.Constant)
+                and function.returns.value is None
+            )
+        )
+        or args.posonlyargs
+        or args.kwonlyargs
+        or args.vararg
+        or args.kwarg
+        or args.defaults
+        or len(args.args) != 1
+        or args.args[0].arg != "page"
+        or not isinstance(args.args[0].annotation, ast.Name)
+        or args.args[0].annotation.id != "Page"
+        or any(not isinstance(item, ast.Expr) for item in function.body)
+    ):
+        raise UnsupportedTestware("Expected an unaliased Page and straight-line calls")
+    return function.body
+
+
+def _locator(node: ast.expr) -> str | None:
+    match node:
+        case ast.Call(
+            func=ast.Attribute(value=ast.Name(id="page"), attr="locator"),
+            args=[ast.Constant(value=str() as selector)],
+            keywords=[],
+        ):
+            return selector if selector else None
+    return None
+
+
+_INVERSE = {"to_have_text": "not_to_have_text", "not_to_have_text": "to_have_text"}
+
+
+def _call_site(item: ast.stmt) -> tuple[Operator, str, ast.Attribute]:
+    match item:
+        case ast.Expr(
+            value=ast.Call(func=ast.Attribute() as method, args=args, keywords=kw)
+        ):
+            if not kw or (
+                len(kw) == 1
+                and kw[0].arg == "timeout"
+                and isinstance(kw[0].value, ast.Constant)
+                and type(kw[0].value.value) is int
+                and 0 < kw[0].value.value <= 15_000
+            ):
+                if method.attr == "click" and not args:
+                    selector = _locator(method.value)
+                    if selector:
+                        return Operator.PLAYWRIGHT_REMOVE, selector, method
+                match method.value:
+                    case ast.Call(
+                        func=ast.Name(id="expect"), args=[receiver], keywords=[]
+                    ):
+                        selector = _locator(receiver)
+                        if (
+                            method.attr in _INVERSE
+                            and len(args) == 1
+                            and isinstance(args[0], ast.Constant)
+                            and isinstance(args[0].value, str)
+                            and selector
+                        ):
+                            return Operator.PLAYWRIGHT_INVERT, selector, method
+    raise UnsupportedTestware("Unknown action, receiver, argument or matcher")
+
+
+def _python_edit(source: str, target: Target) -> tuple[int, int, int, bytes, None]:
+    module = ast.parse(source)
+    if not module.body:
+        raise UnsupportedTestware("Empty Playwright source")
+    body = _python_body(module, target.scope)
+    matches = [
+        (item, method)
+        for item in body
+        for operator, site, method in [_call_site(item)]
+        if (operator, site) == (target.operator, target.site)
+    ]
+    if len(matches) != 1:
+        raise UnsupportedTestware("Playwright site must select one exact occurrence")
+    statement, method = matches[0]
+    line = statement.lineno
+    if (
+        statement.end_lineno != line
+        or method.end_lineno != line
+        or method.end_col_offset is None
+        or statement.end_col_offset is None
+    ):
+        raise UnsupportedTestware("The selected Playwright call must occupy one line")
+    lines = source.encode().splitlines(keepends=True)
+    offset = sum(map(len, lines[: line - 1]))
+    raw = lines[line - 1]
+    if (
+        raw[: statement.col_offset] != b"    "
+        or raw[statement.end_col_offset :].strip()
+    ):
+        raise UnsupportedTestware(
+            "Expected a standalone call without a trailing comment"
+        )
+    if target.operator is Operator.PLAYWRIGHT_REMOVE:
+        if len(body) == 1:
+            raise UnsupportedTestware(
+                "Playwright deletion would leave an empty function"
+            )
+        return line, offset, offset + len(raw), b"", None
+    end = offset + method.end_col_offset
+    name = method.attr.encode()
+    start = end - len(name)
+    if source.encode()[start:end] != name:
+        raise UnsupportedTestware("Unsupported Playwright matcher spelling")
+    return line, start, end, _INVERSE[method.attr].encode(), None
+
+
+def _decode(source: bytes) -> str:
+    if len(source) > SOURCE_LIMIT:
+        raise UnsupportedTestware("Testware source exceeds the size limit")
+    try:
+        decoded = source.decode("utf-8")
+    except UnicodeError as error:
+        raise UnsupportedTestware("Testware source must be UTF-8") from error
+    if "\r" in decoded.replace("\r\n", "") or any(
+        (ord(char) < 32 and char not in "\t\r\n") or char in "\x85\u2028\u2029"
+        for char in decoded
+    ):
+        raise UnsupportedTestware("Unsupported source line separators or control bytes")
+    return decoded
+
+
+def plan(target: Target, source: bytes) -> Plan:
+    """Plan a single declared site, refusing ambiguous syntax and stale locations."""
+    relative_member(target.member)
+    if not isinstance(target.operator, Operator):
+        raise UnsupportedTestware("Unknown operator")
+    gauge = target.operator in {Operator.GAUGE_REMOVE, Operator.GAUGE_ARGUMENT}
+    if not target.member.endswith(".spec" if gauge else ".py") or (
+        target.replacement is not None
+        and target.operator is not Operator.GAUGE_ARGUMENT
+    ):
+        raise UnsupportedTestware("Invalid source type, size or replacement")
+    try:
+        decoded = _decode(source)
+        if (
+            not gauge
+            and tokenize.detect_encoding(io.BytesIO(source).readline)[0] != "utf-8"
+        ):
+            raise UnsupportedTestware("Playwright source must declare UTF-8")
+        line, start, end, replacement, scenario_line = (
+            _gauge_edit(decoded, target) if gauge else _python_edit(decoded, target)
+        )
+        changed = source[:start] + replacement + source[end:]
+        if not gauge:
+            compile(changed.decode("utf-8"), target.member, "exec", dont_inherit=True)
+    except (UnicodeError, SyntaxError, RecursionError) as error:
+        raise UnsupportedTestware(
+            "The testware source or variant cannot be parsed"
+        ) from error
+    return Plan(
+        target,
+        line,
+        start,
+        end,
+        source[start:end],
+        replacement,
+        _hash(source),
+        _hash(changed),
+        scenario_line,
+    )
+
+
+def apply(edit: Plan, source: bytes) -> bytes:
+    if _hash(source) != edit.before or plan(edit.target, source) != edit:
+        raise ValueError("The plan does not match the source or declared site")
+    return source[: edit.start] + edit.replacement + source[edit.end :]

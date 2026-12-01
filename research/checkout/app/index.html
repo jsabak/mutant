@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8">
+  <title>Synthetic checkout</title>
+  <p id="total"></p>
+  <p id="status"></p>
+  <script>
+    fetch("/api/summary").then(response => response.json()).then(summary => {
+      document.querySelector("#total").textContent = summary.total;
+      document.querySelector("#status").textContent = summary.status;
+    });
+  </script>
+</html>

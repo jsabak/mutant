@@ -1,0 +1,10 @@
+# Changelog
+
+## 0.1.0
+
+- Plan, run and replay isolated mutation campaigns for Gauge and synchronous Playwright Python.
+- Exercise five operators across Gauge specs, Playwright test code and browser-visible JSON responses.
+- Record per-family verdicts and native evidence in JSON and HTML. Support campaign budgets and optional thresholds for CI.
+- Provide an inventory example and a custom Gauge argument operator. See the [consumer guide](docs/CONSUMER.md).
+- Support the pinned Windows x64 and Linux x64 toolchain with trusted synthetic loopback fixtures.
+- Distribute under Apache-2.0 with both orange mascot variants in the source.

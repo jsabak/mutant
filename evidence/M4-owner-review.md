@@ -1,0 +1,9 @@
+# MUTANT 0.1.0 publication decision
+
+The owner selected the public repository `jsabak/mutant`, version `0.1.0`, Apache-2.0 and both orange mascot variants. `mutant` is the distribution name, import namespace and CLI. `NOTICE` records Jan Sabak as copyright holder and credits the artwork's origin and recoloring. [Distribution ADR](../docs/adr/ADR-0010-public-release-license.md) · [Artwork provenance](../assets/branding/README.md)
+
+The local candidate comprises the source snapshot, wheel, source distribution, CycloneDX Python consumer inventory and SHA-256 manifest. The source distribution contains the mascot variants. Consumers provision the dependencies and native tools separately. The PyPI project named `mutant` is a different tool. [Third-party record](../docs/THIRD_PARTY.md) · [PyPI project](https://pypi.org/project/mutant/)
+
+On 2026-12-01, GitHub returned a protected `main` containing an initial license commit and zero Actions runs. The active ruleset requires pull requests, prohibits force pushes and branch deletion, and declares no bypass actors. The candidate defines the `PR quality gate` check and monthly Dependabot updates for pip and GitHub Actions. Private vulnerability reporting was disabled when checked. [CI workflow](../.github/workflows/foundation.yml) · [Dependabot configuration](../.github/dependabot.yml)
+
+On 2026-12-01, Jan Sabak authorized opening the release pull request, enabling private vulnerability reporting and publishing the GitHub release after the gates pass. Private vulnerability reporting was enabled and read back as active. Use a topic branch based on the existing remote `main` and verify the hosted check before requiring it. Merge through GitHub and cut `v0.1.0` from the exact verified merged source. Attach the checked wheel, sdist, consumer inventory and SHA-256 manifest. [Release checklist](../docs/RELEASE.md)

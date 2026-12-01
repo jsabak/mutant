@@ -1,0 +1,30 @@
+# DESIGN EXAMPLE ONLY. Not accepted by an implemented CLI yet.
+# Update after M0/M1 contract validation; do not run against real applications.
+# Paths/port are synthetic and illustrative, not environment facts.
+schema_version = 1
+[project]
+test_root = "examples/gauge_consumer"
+scenario = "specs/checkout.spec:3"
+[execution]
+workers = 1
+baseline_runs = 2
+max_mutants = 20
+run_timeout_seconds = 60
+campaign_timeout_seconds = 600
+[behavior]
+allowed_origins = ["http://127.0.0.1:8765"]
+allowed_methods = ["GET"]
+max_response_bytes = 1048576
+[[behavior.mutations]]
+operator = "behavior.http.json.replace"
+method = "GET"
+path = "/api/summary"
+json_pointer = "/total"
+expected = 90
+replacement = 100
+occurrence = 1
+[report]
+formats = ["json", "html"]
+redact = true
+[policy]
+mode = "report_only"

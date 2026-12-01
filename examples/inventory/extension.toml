@@ -1,0 +1,17 @@
+schema_version = 1
+spec = "specs/inventory.spec"
+steps = ["step_impl/__init__.py", "step_impl/inventory.py", "step_impl/stock_helper.py"]
+
+[application]
+html = "application/index.html"
+response = "application/inventory.json"
+path = "/api/inventory"
+
+[[experiments]]
+scenario = "Stock count"
+operator = "inventory.increment"
+member = "specs/inventory.spec"
+scope = "Stock count"
+site = 'Stock count is "7"'
+probe = { field = "stock", locator = "#stock", original = 7, changed = 12 }
+oracle = { step = 'Stock count is "7"', member = "step_impl/inventory.py", function = "stock_count", failure = "Expected stock 8, observed 7" }

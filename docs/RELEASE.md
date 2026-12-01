@@ -1,0 +1,24 @@
+# Public repository and distribution checklist
+
+The first release targets the public [jsabak/mutant](https://github.com/jsabak/mutant) repository. The [owner decision packet](../evidence/M4-owner-review.md) records the selected identifiers, release contents, and publication steps.
+
+## Prepare a release candidate autonomously
+
+- Verify name availability on GitHub/PyPI and obvious naming conflicts; report findings (not legal clearance). Recommend compatible repository, package and CLI identifiers for MUTANT; do not reserve or publish them without authorization. Verify the origin and public redistribution rights of the [mascot assets](../assets/branding/README.md), including attribution. If clearance is unavailable, exclude the artwork or obtain an approved replacement.
+- Recommend permissive license (Apache-2.0 initially preferred for explicit patent provisions; MIT is a reasonable alternative) after verifying actual dependency and reused-code compatibility. Record copyright holder, all third-party notices and required source obligations. Do not reuse code with unknown license. Do not add a final LICENSE on behalf of an unconfirmed owner.
+- Complete README: problem, non-goals, limitations, supported versions/platforms, safe usage, installation, minimal example, real output, configuration, integration into existing Gauge projects, exit codes, replay, contribution/security links. Use actual measured output only. Document no AI runtime and immutable SUT boundary.
+- Export the clean verified commit with `git archive` and build wheel and sdist inside the extracted snapshot. Set `SOURCE_DATE_EPOCH` to the commit timestamp. Inspect contents and metadata, then install in a clean venv outside the checkout. Run the standalone consumer example and supported platform matrix. Record artifact hashes, dependency inventory, provenance, changelog, version and release notes. Codex is unnecessary for installation.
+- Audit tracked files, Git history intended for publication, package contents, logs, fixture data, names, generated reports and credentials. Confirm no client IP/private data, secrets, local paths, private endpoints or unauthorized copied code. Secret scanning alone is not sufficient. No public artifacts with raw traces.
+- Configure contribution process, security reporting contact or private vulnerability reporting, issue/PR templates, CI permissions, protected default branch and mandatory checks. Test workflows on the actual repository after authorization. Avoid blocking first maintainer on impossible reviewer settings; choose policy that preserves required evidence. Do not claim branch protections active until verified.
+
+## Mandatory owner decision packet (one consolidated request)
+
+Present recommended GitHub owner/organization and repo name (with evidence), intended visibility public, license and copyright holder, exact contents/commit and tag, dependency/third-party notices, artwork rights/attribution evidence (or removal), gate evidence summary, known limitations, release version, proposed branch protections/security contact, and whether PyPI publication is desired (separate action). Include exact proposed operations: create or use repository, push approved branch/tag, configure settings, release assets. Provide concise risk/alternatives and active owner effort estimate. Obtain explicit approval of concrete actions. Approval of project goal is not permission to expose arbitrary files/credentials or create an account. No paid services without authorization.
+
+## Publish after approval and verified access
+
+Prefer official Git/GitHub CLI or authorized connector; inspect current auth, repo existence, permissions and remote first. Do not pass tokens in command args, logs or files. No force push or overwriting an unrelated repo. Create/configure only approved repo, verify remote URL/owner/visibility, push reviewed content, run required checks, configure protections and publish verified tag/release if approved. If remote setup exposes a branch before CI, publish only approved clean candidate; verify post-push state. If permission/auth missing, give exact user steps and continue local preparation. No fake success. PyPI release requires distinct authorization, verified name/ownership, secure publishing method and artifact hash matching. Prefer trusted publishing with least permissions if supported; never commit credentials.
+
+## Downstream use after publication
+
+Provide real commands after implementation, for example installing a pinned version/wheel or a verified Git tag, using `doctor`, enabling a minimal Gauge/Playwright context hook, configuring allowed endpoints, planning/running a local campaign, consuming JSON and setting opt-in CI policy. Include a clean consumer example and explain version compatibility and upgrade/rollback. Do not instruct users to run unpublished placeholders as real install commands.

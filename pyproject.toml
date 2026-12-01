@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools==84.1.0", "wheel==0.46.2"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mutant"
+version = "0.1.0"
+description = "Local Gauge and Playwright testware mutation experiments"
+readme = "README.md"
+requires-python = ">=3.12.4,<3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+
+[project.urls]
+Repository = "https://github.com/jsabak/mutant"
+Issues = "https://github.com/jsabak/mutant/issues"
+
+[project.scripts]
+mutant = "mutant.cli:main"
+
+[tool.setuptools]
+packages = ["mutant"]
+
+[tool.setuptools.package-data]
+mutant = ["report-v1.schema.json"]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.mypy]
+python_version = "3.12"
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+module = ["getgauge.python"]
+ignore_missing_imports = true
