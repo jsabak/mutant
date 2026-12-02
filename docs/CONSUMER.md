@@ -4,16 +4,18 @@ The local package runs two unmodified controls before each intervention and reco
 
 ## Install the local build
 
-Use CPython 3.12.4, Gauge CLI 1.6.35 with Python plugin 0.5.1, GetGauge 0.5.1, and Playwright 1.65.2 with Chrome Headless Shell 159.0.8154.6. Follow the [Gauge CLI, plugin and GetGauge setup](../research/README.md), using the consumer lock below for the Python dependencies. Run the setup with network access before starting the local campaign.
+Use CPython 3.12.4, Gauge CLI 1.6.35 with Python plugin 0.5.3, GetGauge 0.5.3, and Playwright 1.65.2 with Chrome Headless Shell 159.0.8154.6. Create the `.quality` directory and run the [Gauge setup script](../scripts/setup_gauge.py) with a fresh staging path. Run provisioning with network access before starting the local campaign.
 
 ```text
 python -m pip install --only-binary=:all: --require-hashes -r requirements-consumer.txt
+python scripts/setup_gauge.py .quality/gauge
+python -m pip install --no-index --no-build-isolation --no-deps --require-hashes --find-links .quality/gauge -r requirements-gauge-runner.txt
 python -m playwright install chromium --only-shell
 python scripts/build_local.py .quality/local-dist
 python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.1.0-py3-none-any.whl
 ```
 
-Use the wheel built from this repository or the verified wheel from its GitHub release. The `mutant` project on PyPI belongs to a different tool. Supply the preinstalled browser path through `PLAYWRIGHT_BROWSERS_PATH` when needed. For an isolated Linux host library directory, pass `--browser-libs DIRECTORY` to `doctor`, `run` and `replay`.
+Set `GAUGE_HOME` to the absolute path of `.quality/gauge/gauge-home` and add the absolute path of `.quality/gauge/bin` to the front of `PATH`. For a released wheel, use the consumer guide at its Git tag to get the matching toolchain. The `mutant` project on PyPI belongs to a different tool. Supply the preinstalled browser path through `PLAYWRIGHT_BROWSERS_PATH` when needed. For an isolated Linux host library directory, pass `--browser-libs DIRECTORY` to `doctor`, `run` and `replay`.
 
 ## Run and replay an experiment
 

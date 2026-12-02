@@ -11,7 +11,9 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
-from setup_gauge import download
+from setup_gauge import GETGAUGE_SHA256, GETGAUGE_URL, PLUGIN_VERSION, download
+
+from mutant.project import VERSIONS
 
 RELEASE = (
     "https://github.com/getgauge/gauge-python/releases/download/v0.5.1/"
@@ -36,6 +38,20 @@ class GaugeDownloadTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         self.destination = Path(work.name) / "gauge-python.zip"
+
+    def test_plugin_archive_and_consumer_pin_agree(self) -> None:
+        lock = Path(__file__).resolve().parents[1] / "requirements-gauge-runner.txt"
+        (getgauge,) = (
+            line.split()
+            for line in lock.read_text(encoding="utf-8").splitlines()
+            if line.startswith("getgauge==")
+        )
+        self.assertEqual(getgauge[0], f"getgauge=={PLUGIN_VERSION}")
+        self.assertIn(f"--hash=sha256:{GETGAUGE_SHA256}", getgauge[1:])
+        self.assertEqual(VERSIONS["getgauge"], PLUGIN_VERSION)
+        self.assertTrue(
+            urlsplit(GETGAUGE_URL).path.endswith(f"/getgauge-{PLUGIN_VERSION}.tar.gz")
+        )
 
     def test_expired_redirects_request_fresh_release_urls(self) -> None:
         errors = [expired_redirect(), expired_redirect()]

@@ -12,7 +12,7 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 GAUGE_VERSION = "1.6.35"
-PLUGIN_VERSION = "0.5.1"
+PLUGIN_VERSION = "0.5.3"
 BINARIES = {
     "Linux": (
         "linux",
@@ -25,12 +25,12 @@ BINARIES = {
         "dc5d7c76c23a3e4412d769617f3fe1247828bbbca0c66643cb31a41f8ab7bd29",
     ),
 }
-PLUGIN_SHA256 = "231b33905b8e5d2a62ea2b08681ac8ff388cc4870127cdba3b1da24efc70bfbe"
-GETGAUGE_SHA256 = "8e6c61ede7986aacd05bd6a871a48e000ea6601189c3128bc2aeabcf2f00c0f7"
+PLUGIN_SHA256 = "ec2b1e46b99838d25f23c518dd3f3063fc9873a223ded83cfbac40c725e5323e"
+GETGAUGE_SHA256 = "7b3f2886acef61906e7a704403227990722bcd098ee2dc2b7e49a72b1fc9ad6f"
+GETGAUGE_ARCHIVE = f"getgauge-{PLUGIN_VERSION}.tar.gz"
 GETGAUGE_URL = (
-    "https://files.pythonhosted.org/packages/82/30/"
-    "791d1c3925348e95c7cfbe97d3ac44f55afa3d77c9310e2a7c15b420eadc/"
-    "getgauge-0.5.1.tar.gz"
+    "https://files.pythonhosted.org/packages/5d/ff/"
+    "7672f4c6210d39ea4cc7c9610a04dd1b6048e9b04d9965c7c3a0c16a80de/" + GETGAUGE_ARCHIVE
 )
 
 
@@ -95,7 +95,7 @@ def setup(stage: Path) -> None:
         PLUGIN_SHA256,
         plugin,
     )
-    download(GETGAUGE_URL, GETGAUGE_SHA256, stage / "getgauge-0.5.1.tar.gz")
+    download(GETGAUGE_URL, GETGAUGE_SHA256, stage / GETGAUGE_ARCHIVE)
     env = {
         **os.environ,
         "GAUGE_HOME": str(gauge_home),

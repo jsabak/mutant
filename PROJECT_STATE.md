@@ -16,7 +16,7 @@ ADR-0001 (scope), ADR-0002 (immutable SUT / incoming browser observations), ADR-
 
 The [live checkout](research/classified_checkout.py) has separate [classification](evidence/M1-live.md) and [runner safety](evidence/M1-safety.md) records. The [M2 results](evidence/M2.md) cover the testware operators and cross-root reproduction. The [M3 results](evidence/M3.md) cover offline wheel installation, reproduction, reports, the independent mutation gate and release limits.
 
-The [Gauge download repair](evidence/gauge-download-618.md) addresses an intermittent Windows CI setup failure. The local fix has passed the affected checks and is ready for a separate pull request.
+The [Gauge download repair](evidence/gauge-download-618.md) was merged through [PR #7](https://github.com/jsabak/mutant/pull/7). The [consumer guide](docs/CONSUMER.md) documents the matching Gauge Python plugin and GetGauge 0.5.3 toolchain.
 
 ## Next-session handoff format
 
