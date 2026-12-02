@@ -30,6 +30,19 @@ mutant report --input inventory-run/report.json --output inventory-review.html
 
 Read the experiment IDs from `inventory-plan.json` or `report.json`. To replay, pass one of those IDs to `mutant replay --project examples/inventory --plan-file inventory-plan.json --mutant ID --output-dir inventory-replay`. An edit to any declared input invalidates the plan before native execution. Replay uses fresh controls and preserves the per-trial deadline.
 
+## Discover testware mutations
+
+Use the [inventory discovery configuration](../examples/inventory/discovery.toml) to generate experiments for the bundled stock-checking app. It declares the source files, a browser evidence probe, and the Gauge scenario that calls the instrumented Playwright helper.
+
+```text
+mutant plan --discover --project examples/inventory --config discovery.toml --output discovered-plan.json
+mutant run --project examples/inventory --config discovery.toml --plan-file discovered-plan.json --output-dir discovered-run
+```
+
+Discovery parses the selected Gauge spec offline and proposes removing one step at a time after the first step of each scenario. Keep any setup required by the scenario in that first step. For each helper listed under `discovery.playwright`, discovery locates unambiguous, supported `to_have_text` and `not_to_have_text` calls in the named function and proposes one inversion per call. The `run_playwright_helper` hook supplies reachability evidence during execution. The probe corroborates the unchanged browser observation during both controls and the testware variant.
+
+The plan lists source locations and reasons for skipped scenarios and helpers. An empty set of eligible mutations is an input error. The campaign budget still limits execution. Use the same `--config` for `run` and `replay`, which verify the plan before executing it. To check the toolchain first, run `mutant doctor --discover --project examples/inventory --config discovery.toml`.
+
 The [JSON schema](../mutant/report-v1.schema.json) describes the versioned report. The HTML shows the same dispositions, reasons and family metrics. `evidence.jsonl` contains scenario identity, the selected path and response-field pointer, corroborated browser version and payload digests, and testware edit digests. Native stack text and arbitrary payloads stay out of these artifacts.
 
 The conditional rate uses `DETECTED / (DETECTED + SURVIVED)` in each family. Activation and conclusive coverage use all planned entries, including pending and excluded entries. A missing denominator has no rate.

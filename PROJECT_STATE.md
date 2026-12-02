@@ -14,6 +14,8 @@ ADR-0001 (scope), ADR-0002 (immutable SUT / incoming browser observations), ADR-
 
 ## Results and evidence
 
+`plan --discover` generates Gauge step removals and Playwright text assertion inversions from the selected spec and instrumented helper bindings. The inventory fixture supplies an independent five-case oracle. [Decision](docs/adr/ADR-0015-testware-discovery.md) · [Verification](evidence/discovery.md)
+
 ### Optional NiceGUI adapter, 2026-12-02
 
 Version `0.2.0` includes one Socket.IO label update through the incoming Playwright boundary. The Gauge fixture verified two controls per scenario, `SURVIVED` for visibility, `DETECTED` for the value assertion, separate miss and transport diagnostics, and replay. The existing HTTP example passed. The adapter attaches to a synchronous consumer context. The general CLI uses its static HTML and HTTP JSON fixture contract. [Decision](docs/adr/ADR-0014-nicegui-label-updates.md) · [Consumer guide](docs/NICEGUI.md) · [Development verification](evidence/nicegui.md)

@@ -1,13 +1,19 @@
 """Verify the synthetic project plan and the bounded extension contract."""
 
 import hashlib
+import json
 import shutil
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
+from mutant.campaign import Exit
+from mutant.cli import main
 from mutant.extensions import ArgumentOperator, OperatorRegistry
 from mutant.identity import canonical_id
 from mutant.probe import Probe, fixture_path, loopback_origin, strict_object
@@ -15,6 +21,124 @@ from mutant.project import Oracle, load_project
 from mutant.testware import UnsupportedTestware, apply
 
 INVENTORY = Path(__file__).resolve().parents[1] / "examples/inventory"
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_discovery_requires_opt_in_and_respects_the_plan_limit(self) -> None:
+        with self.assertRaisesRegex(ValueError, r"needs a \[discovery\] table"):
+            load_project(INVENTORY, "campaign.toml", discover=True)
+        with (
+            patch("mutant.project.MAX_PLANNED", 4),
+            self.assertRaisesRegex(ValueError, "Discovery exceeds the plan limit"),
+        ):
+            load_project(INVENTORY, "discovery.toml", discover=True)
+
+    def test_inventory_sites_and_ids_are_independent_of_checkout_path(self) -> None:
+        project = load_project(INVENTORY, "discovery.toml", discover=True)
+        edits = set()
+        for trial in project.trials:
+            self.assertIsNone(trial.unsupported)
+            edit = trial.edit
+            assert edit is not None
+            edits.add((trial.row.scenario, trial.row.operator, edit.target.site))
+        self.assertEqual(
+            edits,
+            {
+                (
+                    "Stock count",
+                    "gauge.step.remove",
+                    "Confirm the inventory is visible",
+                ),
+                ("Stock count", "gauge.step.remove", 'Stock count is "7"'),
+                ("Stock status", "gauge.step.remove", 'Stock status is "ready"'),
+                ("Reorder level", "gauge.step.remove", 'Reorder level is "3"'),
+                ("Stock helper", "python.pw.assert.invert", "#stock"),
+            },
+        )
+        skipped = project.plan_data()["discovery"]["skipped"]
+        self.assertEqual(len(skipped), 1)
+        self.assertEqual(skipped[0]["scenario"], "Stock helper")
+        self.assertIn("reserved for setup", skipped[0]["reason"])
+        self.assertTrue(project.originals_intact())
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            self.assertEqual(
+                project.plan_bytes(),
+                load_project(copied, "discovery.toml", discover=True).plan_bytes(),
+            )
+
+    def test_ambiguity_and_helpers_outside_the_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            spec = copied / "specs/inventory.spec"
+            spec.write_text(
+                spec.read_text(encoding="utf-8").replace(
+                    '* Stock count is "7"', '* Stock count is "7"\n* Stock count is "7"'
+                ),
+                encoding="utf-8",
+            )
+            helper = copied / "step_impl/stock_helper.py"
+            with helper.open("a", encoding="utf-8") as source:
+                source.write(
+                    '    expect(page.locator("#stock")).not_to_have_text("8")\n'
+                )
+            project = load_project(copied, "discovery.toml", discover=True)
+            self.assertEqual(len(project.trials), 2)
+            skipped = project.plan_data()["discovery"]["skipped"]
+            self.assertIn("duplicate step text", skipped[0]["reason"])
+            self.assertIn("one exact occurrence", skipped[-1]["reason"])
+            self.assertEqual(skipped[-1]["member"], "step_impl/stock_helper.py")
+            spec.write_text(
+                "# Inventory\n\n## Stock helper\n* Exercise the inventory page helper\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(
+                ValueError, "no eligible mutations.*one exact occurrence"
+            ):
+                load_project(copied, "discovery.toml", discover=True)
+            config = copied / "discovery.toml"
+            config.write_text(
+                config.read_text(encoding="utf-8").replace(
+                    'member = "step_impl/stock_helper.py"', 'member = "../foreign.py"'
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(
+                ValueError, "declared scenario and step source"
+            ):
+                load_project(copied, "discovery.toml", discover=True)
+
+    def test_cli_rejects_tampered_discovery_before_execution(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            plan_path = directory / "plan.json"
+            output = directory / "run"
+            base = ["--project", str(INVENTORY), "--config", "discovery.toml"]
+            self.assertEqual(
+                main(["plan", *base, "--discover", "--output", str(plan_path)]),
+                Exit.PASS,
+            )
+            document = json.loads(plan_path.read_bytes())
+            self.assertEqual(len(document["experiments"]), 5)
+            document["experiments"][0]["line"] += 1
+            plan_path.write_bytes((json.dumps(document, indent=2) + "\n").encode())
+            stderr = StringIO()
+            with redirect_stderr(stderr):
+                result = main(
+                    [
+                        "run",
+                        *base,
+                        "--plan-file",
+                        str(plan_path),
+                        "--output-dir",
+                        str(output),
+                    ]
+                )
+            self.assertEqual(result, Exit.INVALID_INPUT)
+            self.assertIn("The plan is stale", stderr.getvalue())
+            self.assertFalse(output.exists())
 
 
 class ProjectTests(unittest.TestCase):

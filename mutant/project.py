@@ -17,7 +17,16 @@ from .gauge_runner import GETGAUGE_VERSION
 from .identity import canonical_id
 from .probe import HTTP_REPLACE, Probe, fixture_path, strict_object
 from .report import MAX_PLANNED, Entry, Family
-from .testware import Operator, Plan, Target, UnsupportedTestware, gauge_selection, plan
+from .testware import (
+    Operator,
+    Plan,
+    Target,
+    UnsupportedTestware,
+    gauge_selection,
+    gauge_steps,
+    plan,
+    playwright_assertions,
+)
 from .workspace import checked_directory, read_member, relative_member
 
 SPEC_PATTERN = r"specs/[a-zA-Z0-9_-]+\.spec"
@@ -111,23 +120,33 @@ class Project:
     thresholds: dict[Family, Thresholds]
     fingerprint: str
     trials: tuple[Trial, ...]
+    discovery_skips: tuple[dict[str, str], ...] | None = None
 
     def plan_data(self) -> dict[str, Any]:
-        return {
+        experiments = []
+        for trial in self.trials:
+            edit = trial.edit
+            row: dict[str, str | int | None] = {
+                "id": trial.row.id,
+                "family": trial.row.family,
+                "operator": trial.row.operator,
+                "scenario": trial.row.scenario,
+                "edit": edit.id if edit else None,
+                "unsupported": trial.unsupported,
+            }
+            if self.discovery_skips is not None and edit is not None:
+                row.update(
+                    member=edit.target.member, line=edit.line, scope=edit.target.scope
+                )
+            experiments.append(row)
+        result = {
             "schema_version": 1,
             "fingerprint": self.fingerprint,
-            "experiments": [
-                {
-                    "id": trial.row.id,
-                    "family": trial.row.family,
-                    "operator": trial.row.operator,
-                    "scenario": trial.row.scenario,
-                    "edit": trial.edit.id if trial.edit else None,
-                    "unsupported": trial.unsupported,
-                }
-                for trial in self.trials
-            ],
+            "experiments": experiments,
         }
+        if self.discovery_skips is not None:
+            result["discovery"] = {"skipped": list(self.discovery_skips)}
+        return result
 
     def plan_bytes(self) -> bytes:
         return (
@@ -229,8 +248,111 @@ def _trial(
     )
 
 
+def _discover(
+    settings: Any, spec: str, steps: list[str], files: dict[str, bytes]
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    if not isinstance(settings, dict) or settings.keys() - {"probe", "playwright"}:
+        raise ValueError("Discovery needs a [discovery] table with a fixture probe")
+    probe: dict[str, Any] = settings["probe"]
+    helpers = settings.get("playwright", [])
+    if not isinstance(helpers, list) or len(helpers) > MAX_PLANNED:
+        raise ValueError("Discovery needs a bounded list of Playwright helpers")
+    scenarios = gauge_steps(files[spec])
+    experiments: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+
+    def collect(
+        scenario: str,
+        operator: Operator,
+        member: str,
+        scope: str,
+        sites: tuple[str, ...],
+        reason: str,
+    ) -> None:
+        if len(experiments) + len(skipped) + max(1, len(sites)) > MAX_PLANNED:
+            raise ValueError(
+                "Discovery exceeds the plan limit. Use a smaller spec or fewer helpers"
+            )
+        if not sites:
+            skipped.append(
+                {
+                    "scenario": scenario,
+                    "operator": operator,
+                    "member": member,
+                    "scope": scope,
+                    "reason": reason,
+                }
+            )
+        experiments.extend(
+            {
+                "scenario": scenario,
+                "operator": operator,
+                "member": member,
+                "scope": scope,
+                "site": site,
+                "probe": probe,
+            }
+            for site in sites
+        )
+
+    for scenario, scenario_steps in scenarios.items():
+        unique = len(scenario_steps) == len(set(scenario_steps))
+        collect(
+            scenario,
+            Operator.GAUGE_REMOVE,
+            spec,
+            scenario,
+            scenario_steps[1:] if unique else (),
+            "The first step is reserved for setup"
+            if unique
+            else "The scenario has duplicate step text",
+        )
+
+    bindings: set[tuple[str, str, str]] = set()
+    for helper in helpers:
+        if not isinstance(helper, dict) or helper.keys() != {
+            "scenario",
+            "member",
+            "scope",
+        }:
+            raise ValueError(
+                "Declare a scenario, member and scope for each Playwright helper"
+            )
+        scenario, member, scope = (
+            helper[key] for key in ("scenario", "member", "scope")
+        )
+        if (
+            not all(isinstance(value, str) for value in (scenario, member, scope))
+            or scenario not in scenarios
+            or member not in steps
+            or not scope.isidentifier()
+        ):
+            raise ValueError(
+                "A discovered Playwright helper must bind to a declared scenario and step source"
+            )
+        binding = (scenario, member, scope)
+        if binding in bindings:
+            raise ValueError("Duplicate Playwright discovery binding")
+        bindings.add(binding)
+        sites: tuple[str, ...] = ()
+        reason = "No supported text assertion in the helper"
+        if len(scenarios[scenario]) != len(set(scenarios[scenario])):
+            reason = "The scenario has duplicate step text"
+        else:
+            try:
+                sites = playwright_assertions(files[member], scope)
+            except UnsupportedTestware as error:
+                reason = str(error)
+        collect(scenario, Operator.PLAYWRIGHT_INVERT, member, scope, sites, reason)
+    return experiments, skipped
+
+
 def load_project(
-    root: Path, config: str, *, extensions: OperatorRegistry | None = None
+    root: Path,
+    config: str,
+    *,
+    extensions: OperatorRegistry | None = None,
+    discover: bool = False,
 ) -> Project:
     if extensions is None:
         extensions = OperatorRegistry()
@@ -244,6 +366,7 @@ def load_project(
             "steps",
             "application",
             "experiments",
+            "discovery",
             "limits",
             "thresholds",
         }:
@@ -299,8 +422,14 @@ def load_project(
             Family(family): Thresholds(**limits)
             for family, limits in data.get("thresholds", {}).items()
         }
-        experiments = data["experiments"]
-        if (
+        discovery_skips = None
+        if discover:
+            experiments, discovery_skips = _discover(
+                data.get("discovery"), spec, steps, files
+            )
+        else:
+            experiments = data["experiments"]
+        if discovery_skips is None and (
             not isinstance(experiments, list)
             or not 1 <= len(experiments) <= MAX_PLANNED
         ):
@@ -318,15 +447,27 @@ def load_project(
                 "schema": 1,
             }
         )
-        trials = tuple(
-            sorted(
-                (
-                    _trial(item, files, spec, api_source, fingerprint, extensions)
-                    for item in experiments
-                ),
-                key=lambda item: item.row.id,
+        planned = []
+        for item in experiments:
+            trial = _trial(item, files, spec, api_source, fingerprint, extensions)
+            if discovery_skips is not None and trial.unsupported is not None:
+                discovery_skips.append(
+                    {
+                        **{
+                            key: item[key]
+                            for key in ("scenario", "operator", "member", "scope")
+                        },
+                        "reason": trial.unsupported,
+                    }
+                )
+            else:
+                planned.append(trial)
+        if discovery_skips is not None and not planned:
+            reasons = ", ".join(
+                dict.fromkeys(item["reason"] for item in discovery_skips)
             )
-        )
+            raise ValueError(f"Discovery found no eligible mutations ({reasons})")
+        trials = tuple(sorted(planned, key=lambda item: item.row.id))
         if len({trial.row.id for trial in trials}) != len(trials):
             raise ValueError("Duplicate campaign experiment")
         if len({trial.intervention() for trial in trials}) != len(trials):
@@ -353,4 +494,5 @@ def load_project(
         thresholds,
         fingerprint,
         trials,
+        tuple(discovery_skips) if discovery_skips is not None else None,
     )

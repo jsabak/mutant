@@ -46,8 +46,11 @@ def _execution_flags(command: argparse.ArgumentParser) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mutant")
     command = parser.add_subparsers(dest="command", required=True)
-    plan = command.add_parser("plan", help="plan declared sites offline")
+    plan = command.add_parser("plan", help="plan declared or discovered sites offline")
     _project_flags(plan)
+    plan.add_argument(
+        "--discover", action="store_true", help="discover supported testware mutations"
+    )
     plan.add_argument("--output", required=True, type=Path)
     run = command.add_parser("run", help="run a verified, current plan")
     _execution_flags(run)
@@ -63,6 +66,9 @@ def main(argv: list[str] | None = None) -> int:
         "doctor", help="check the declared project and installed runners"
     )
     _project_flags(doctor)
+    doctor.add_argument(
+        "--discover", action="store_true", help="check a discovery configuration"
+    )
     doctor.add_argument("--browser-libs", type=Path)
     args = parser.parse_args(argv)
     try:
@@ -72,10 +78,27 @@ def main(argv: list[str] | None = None) -> int:
             _save(checked_directory(args.output.parent) / args.output.name, content)
             return Exit.PASS
 
-        project = load_project(args.project, args.config)
+        plan_bytes = None
+        discover = args.command in {"plan", "doctor"} and args.discover
+        if args.command in {"run", "replay"}:
+            plan_bytes = read_member(
+                args.plan_file.parent, args.plan_file.name, limit=REPORT_LIMIT
+            )
+            try:
+                document = json.loads(plan_bytes)
+            except RecursionError as error:
+                raise ValueError("Invalid plan JSON structure") from error
+            discover = isinstance(document, dict) and "discovery" in document
+        project = load_project(args.project, args.config, discover=discover)
         if args.command == "plan":
-            _save(_outside(project, args.output), project.plan_bytes())
+            payload = project.plan_bytes()
+            if len(payload) > REPORT_LIMIT:
+                raise ValueError("The plan exceeds the supported size")
+            _save(_outside(project, args.output), payload)
             return Exit.PASS
+
+        if plan_bytes is not None and plan_bytes != project.plan_bytes():
+            raise ValueError("The plan is stale or does not match the declared inputs")
 
         from .native import NativeRunner
 
@@ -87,11 +110,6 @@ def main(argv: list[str] | None = None) -> int:
             print("The project, Gauge and Chromium match the planned toolchain.")
             return Exit.PASS
 
-        plan_bytes = read_member(
-            args.plan_file.parent, args.plan_file.name, limit=REPORT_LIMIT
-        )
-        if plan_bytes != project.plan_bytes():
-            raise ValueError("The plan is stale or does not match the declared inputs")
         planned = {trial.row.id: trial for trial in project.trials}
         if args.command == "replay":
             if args.mutant not in planned:
