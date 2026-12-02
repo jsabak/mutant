@@ -22,7 +22,7 @@ mutant = "mutant.cli:main"
 packages = ["mutant"]
 
 [tool.setuptools.package-data]
-mutant = ["report-v1.schema.json"]
+mutant = ["report-v1.schema.json", "requirements-gauge-runner.txt"]
 
 [tool.ruff]
 target-version = "py312"

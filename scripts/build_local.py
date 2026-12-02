@@ -78,7 +78,8 @@ def build(output: Path) -> None:
     ]
     name, version = project["name"], project["version"]
     needed = {file.relative_to(ROOT).as_posix() for file in ROOT.glob("mutant/*.py")}
-    needed.add("mutant/report-v1.schema.json")
+    runner_lock = "mutant/requirements-gauge-runner.txt"
+    needed.update({"mutant/report-v1.schema.json", runner_lock})
     sources = needed | SOURCE_FILES
     with tempfile.TemporaryDirectory(prefix="mutant-build-", dir=output) as temp:
         staged = Path(temp)
@@ -111,6 +112,8 @@ def build(output: Path) -> None:
     with zipfile.ZipFile(wheel) as archive:
         if sorted(archive.namelist()) != sorted(needed | wheel_info):
             raise RuntimeError("The wheel contains an unexpected set of files")
+        if archive.read(runner_lock) != (ROOT / runner_lock).read_bytes():
+            raise RuntimeError("The wheel lock file differs from the source")
         for filename in ("LICENSE", "NOTICE"):
             if (
                 archive.read(f"{metadata}/licenses/{filename}")
