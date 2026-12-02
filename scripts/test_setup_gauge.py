@@ -17,7 +17,6 @@ from setup_gauge import (
     download,
     getgauge_download,
     plugin_download,
-    release_metadata,
     setup,
 )
 
@@ -167,6 +166,7 @@ class GaugeReleaseTests(unittest.TestCase):
             patch("setup_gauge.platform.system", return_value="Linux"),
             patch("mutant.gauge_runner.GETGAUGE_VERSION", version),
             patch("mutant.gauge_runner.GETGAUGE_HASHES", hashes),
+            patch.dict("os.environ", {"MUTANT_GITHUB_TOKEN": "synthetic-job-token"}),
             patch(
                 "setup_gauge.release_metadata",
                 side_effect=[self.plugin_metadata(), self.sdist_metadata()],
@@ -177,13 +177,21 @@ class GaugeReleaseTests(unittest.TestCase):
             stage = Path(work) / "stage"
             setup(stage)
 
+        plugin_request, pypi_request = [
+            call.args[0] for call in metadata.call_args_list
+        ]
         self.assertEqual(
-            [call.args[0] for call in metadata.call_args_list],
+            [plugin_request.full_url, pypi_request.full_url],
             [
                 f"https://api.github.com/repos/getgauge/gauge-python/releases/tags/v{version}",
                 f"https://pypi.org/pypi/getgauge/{version}/json",
             ],
         )
+        self.assertEqual(
+            plugin_request.get_header("Authorization"), "Bearer synthetic-job-token"
+        )
+        self.assertNotIn("Authorization", plugin_request.headers)
+        self.assertIsNone(pypi_request.get_header("Authorization"))
         self.assertEqual(
             [call.args for call in fetch.call_args_list][1:],
             [
@@ -192,6 +200,8 @@ class GaugeReleaseTests(unittest.TestCase):
             ],
         )
         self.assertEqual(run.call_args_list[0].args[0][-1], str(stage / self.plugin))
+        for call in run.call_args_list:
+            self.assertNotIn("MUTANT_GITHUB_TOKEN", call.kwargs["env"])
 
     def test_sdist_requires_a_locked_digest_and_the_pypi_file_host(self) -> None:
         wrong_host = self.sdist_metadata()
@@ -246,7 +256,7 @@ class GaugeReleaseTests(unittest.TestCase):
         class RedirectResponse(addinfourl):
             msg = "Found"
 
-        url = f"https://pypi.org/pypi/getgauge/{self.version}/json"
+        url = f"https://api.github.com/repos/getgauge/gauge-python/releases/tags/v{self.version}"
         headers = Message()
         headers["Location"] = "https://example.invalid/metadata?token=synthetic-secret"
         response = RedirectResponse(BytesIO(), headers, url, 302)
@@ -255,12 +265,37 @@ class GaugeReleaseTests(unittest.TestCase):
                 "urllib.request.HTTPSHandler.https_open", return_value=response
             ) as fetch,
             self.assertRaisesRegex(
-                RuntimeError, "Release metadata request failed.*302"
+                RuntimeError, r"api\.github\.com.*HTTP 302"
             ) as caught,
         ):
-            release_metadata(url)
+            plugin_download(self.version, github_token="synthetic-job-token")
         fetch.assert_called_once()
         self.assertTrue(response.closed)
         self.assertNotIn(
             "synthetic-secret", "".join(format_exception(caught.exception))
         )
+
+    def test_metadata_distinguishes_rate_limits_from_other_forbidden_responses(
+        self,
+    ) -> None:
+        url = f"https://api.github.com/repos/getgauge/gauge-python/releases/tags/v{self.version}"
+        for remaining, expected in (
+            ("0", r"api\.github\.com.*HTTP 403.*rate limit"),
+            ("5", r"api\.github\.com.*HTTP 403$"),
+        ):
+            headers = Message()
+            headers["X-RateLimit-Remaining"] = remaining
+            error = HTTPError(url, 403, "Forbidden", headers, BytesIO())
+            with (
+                self.subTest(remaining=remaining),
+                patch(
+                    "urllib.request.HTTPSHandler.https_open", side_effect=error
+                ) as fetch,
+                self.assertRaisesRegex(RuntimeError, expected) as caught,
+            ):
+                plugin_download(self.version, github_token="synthetic-job-token")
+            fetch.assert_called_once()
+            self.assertTrue(error.fp.closed)
+            self.assertNotIn(
+                "synthetic-job-token", "".join(format_exception(caught.exception))
+            )

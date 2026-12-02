@@ -38,16 +38,25 @@ class RejectMetadataRedirects(HTTPRedirectHandler):
         return None
 
 
-def release_metadata(url: str) -> dict[str, Any]:
+def release_metadata(request: Request) -> dict[str, Any]:
     limit = 1024 * 1024
     opener = build_opener(RejectMetadataRedirects())
     try:
-        with opener.open(url, timeout=30) as response:
+        with opener.open(request, timeout=30) as response:
             body = response.read(limit + 1)
     except HTTPError as error:
+        host = urlsplit(request.full_url).hostname
+        rate_limited = error.code == 429 or (
+            error.code == 403
+            and (
+                error.headers.get("X-RateLimit-Remaining") == "0"
+                or "Retry-After" in error.headers
+            )
+        )
         error.close()
+        detail = " (API rate limit)" if rate_limited else ""
         raise RuntimeError(
-            f"Release metadata request failed: HTTP {error.code}"
+            f"Release metadata request to {host} failed: HTTP {error.code}{detail}"
         ) from None
     if len(body) > limit:
         raise ValueError("Unexpected release metadata size")
@@ -59,7 +68,9 @@ def release_metadata(url: str) -> dict[str, Any]:
 
 def getgauge_download(version: str, hashes: frozenset[str]) -> tuple[str, str, str]:
     filename = f"getgauge-{version}.tar.gz"
-    release = release_metadata(f"https://pypi.org/pypi/getgauge/{version}/json")
+    release = release_metadata(
+        Request(f"https://pypi.org/pypi/getgauge/{version}/json")
+    )
     for asset in release["urls"]:
         if (
             asset.get("filename") == filename
@@ -80,13 +91,18 @@ def getgauge_download(version: str, hashes: frozenset[str]) -> tuple[str, str, s
     raise ValueError(f"No GetGauge {version} source archive matches the lock")
 
 
-def plugin_download(version: str) -> tuple[str, str, str]:
+def plugin_download(
+    version: str, *, github_token: str | None = None
+) -> tuple[str, str, str]:
     tag = f"v{version}"
     filename = f"gauge-python-{version}.zip"
     url = f"https://github.com/getgauge/gauge-python/releases/download/{tag}/{filename}"
-    release = release_metadata(
+    request = Request(
         f"https://api.github.com/repos/getgauge/gauge-python/releases/tags/{tag}"
     )
+    if github_token:
+        request.add_unredirected_header("Authorization", f"Bearer {github_token}")
+    release = release_metadata(request)
     if (
         release["tag_name"] == tag
         and release["draft"] is False
@@ -137,7 +153,9 @@ def setup(stage: Path) -> None:
     if platform.machine().lower() not in {"amd64", "x86_64"}:
         raise ValueError("The hosted consumer check expects an x64 runner")
     asset, executable, checksum = BINARIES[platform.system()]
-    plugin_zip, plugin_url, plugin_hash = plugin_download(GETGAUGE_VERSION)
+    plugin_zip, plugin_url, plugin_hash = plugin_download(
+        GETGAUGE_VERSION, github_token=os.environ.pop("MUTANT_GITHUB_TOKEN", None)
+    )
     sdist, sdist_url, sdist_hash = getgauge_download(GETGAUGE_VERSION, GETGAUGE_HASHES)
     stage = stage.absolute()
     stage.mkdir()
