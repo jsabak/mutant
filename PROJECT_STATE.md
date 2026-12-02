@@ -18,7 +18,7 @@ The [live checkout](research/classified_checkout.py) has separate [classificatio
 
 The [Gauge download repair](evidence/gauge-download-618.md) was merged through [PR #7](https://github.com/jsabak/mutant/pull/7). The [consumer guide](docs/CONSUMER.md) uses the shared GetGauge lock for matched plugin and package upgrades. [Runner lock decision](docs/adr/ADR-0013-gauge-runner-lock.md)
 
-[PR #9](https://github.com/jsabak/mutant/pull/9) exposed an HTTP 403 while fetching Gauge Python release metadata on Ubuntu. The workflow now authenticates that request with its existing read-only job token. See the [incident and verification record](evidence/gauge-metadata-403.md).
+[PR #9](https://github.com/jsabak/mutant/pull/9) passed hosted checks after authenticating the Gauge Python release metadata request. A later branch update reintroduced a literal GetGauge version. The repair restores the shared lock reference and tests a simulated version bump. See the [incident and verification record](evidence/gauge-metadata-403.md).
 
 ## Next-session handoff format
 

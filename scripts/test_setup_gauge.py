@@ -1,6 +1,8 @@
 """Regression tests for GitHub release asset downloads."""
 
 import hashlib
+import subprocess
+import sys
 import tempfile
 import unittest
 from email.message import Message
@@ -54,6 +56,22 @@ class GaugeDownloadTests(unittest.TestCase):
             "-r mutant/requirements-gauge-runner.txt",
         )
         self.assertEqual(VERSIONS["getgauge"], GETGAUGE_VERSION)
+
+    def test_consumer_runtime_follows_a_new_pin(self) -> None:
+        version = subprocess.check_output(
+            [
+                sys.executable,
+                "-c",
+                "from mutant import gauge_runner\n"
+                'gauge_runner.GETGAUGE_VERSION = "0.5.42"\n'
+                "from mutant.project import VERSIONS\n"
+                'print(VERSIONS["getgauge"])',
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(version.strip(), "0.5.42")
 
     def test_expired_redirects_request_fresh_release_urls(self) -> None:
         errors = [expired_redirect(), expired_redirect()]
