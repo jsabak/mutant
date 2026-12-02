@@ -12,7 +12,7 @@ python scripts/setup_gauge.py .quality/gauge
 python -m pip install --no-index --no-build-isolation --no-deps --require-hashes --find-links .quality/gauge -r requirements-gauge-runner.txt
 python -m playwright install chromium --only-shell
 python scripts/build_local.py .quality/local-dist
-python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.1.0-py3-none-any.whl
+python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.2.0-py3-none-any.whl
 ```
 
 Set `GAUGE_HOME` to the absolute path of `.quality/gauge/gauge-home` and add the absolute path of `.quality/gauge/bin` to the front of `PATH`. For a released wheel, use the consumer guide at its Git tag to get the matching toolchain. The `mutant` project on PyPI belongs to a different tool. Supply the preinstalled browser path through `PLAYWRIGHT_BROWSERS_PATH` when needed. For an isolated Linux host library directory, pass `--browser-libs DIRECTORY` to `doctor`, `run` and `replay`.

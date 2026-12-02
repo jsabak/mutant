@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Add an optional NiceGUI label adapter for caller-owned synchronous Playwright contexts, with a synthetic Gauge example, display evidence and replay. [NiceGUI guide](docs/NICEGUI.md)
+- Use one hash-locked GetGauge version for the Python package, Gauge plugin and native version checks. Verify downloaded Gauge archives before offline provisioning.
 
 ## 0.1.0
 

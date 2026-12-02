@@ -58,9 +58,11 @@ jobs:
         run: python -m playwright install --with-deps chromium --only-shell
       - name: Stage locked Python wheels
         shell: pwsh
-        run: >-
-          python -m pip download --only-binary=:all: --require-hashes
-          -r requirements-consumer.txt --dest (Join-Path $env:MUTANT_CI 'wheelhouse')
+        run: |
+          python -m pip download --only-binary=:all: --require-hashes -r requirements-consumer.txt --dest (Join-Path $env:MUTANT_CI 'wheelhouse')
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip download --only-binary=:all: -r examples/nicegui_demo/requirements.txt --dest (Join-Path $env:MUTANT_CI 'nicegui-wheels')
+          exit $LASTEXITCODE
       - name: Verify the release from a clean offline environment
         shell: pwsh
         env:
@@ -89,6 +91,16 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $consumer -I scripts/check_web_boundary.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $fixture = Join-Path $stage 'nicegui-venv'
+          python -m venv $fixture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $fixturePython = Join-Path $fixture $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
+          & $fixturePython -m pip install --no-index --find-links (Join-Path $stage 'nicegui-wheels') -r examples/nicegui_demo/requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $fixturePython -m pip check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $consumer scripts/check_nicegui.py --app-python $fixturePython --output (Join-Path $stage 'nicegui-evidence')
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $source = Get-ChildItem -LiteralPath $dist -Filter '*.tar.gz' -File | Select-Object -First 1
           & $consumer -m pip install --no-index --no-build-isolation --no-deps --force-reinstall $source.FullName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -114,6 +126,9 @@ jobs:
           python -m pip_audit --strict --disable-pip --require-hashes
           -r requirements-consumer.txt -r requirements-python-base.txt
           -r requirements-gauge-base.txt -r mutant/requirements-gauge-runner.txt
+      - run: >-
+          python -m pip_audit --strict --no-deps --disable-pip
+          -r examples/nicegui_demo/requirements.txt
       - name: Scan tracked history
         shell: bash
         run: |
