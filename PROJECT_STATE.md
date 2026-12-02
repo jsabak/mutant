@@ -20,6 +20,8 @@ The [Gauge download repair](evidence/gauge-download-618.md) was merged through [
 
 [PR #9](https://github.com/jsabak/mutant/pull/9) passed hosted checks after authenticating the Gauge Python release metadata request. A later branch update reintroduced a literal GetGauge version. The repair restores the shared lock reference and tests a simulated version bump. See the [incident and verification record](evidence/gauge-metadata-403.md).
 
+The 0.1.1 release candidate packages the Gauge and dependency updates from `2f51bba`. All six hosted checks passed on that base commit. [Foundation run](https://github.com/jsabak/mutant/actions/runs/46884975453)
+
 ## Next-session handoff format
 
 Record date, Git commit/branch, environment, finished acceptance IDs, gate outcomes with evidence links, failed or unavailable checks, open ADRs, one next slice, and a concise owner decision packet only when required. Never record private paths, tokens or customer data in a public commit.
