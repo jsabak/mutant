@@ -16,3 +16,4 @@ Accepted records encode explicit owner constraints or methodological invariants 
 | [ADR-0010](ADR-0010-public-release-license.md) | Accepted | Public distribution, name and license |
 | [ADR-0011](ADR-0011-quality-thresholds-ci.md) | Proposed | Initial quality thresholds and CI frequencies |
 | [ADR-0012](ADR-0012-product-identity.md) | Accepted | MUTANT product identity and mascot |
+| [ADR-0013](ADR-0013-gauge-runner-lock.md) | Accepted | One GetGauge lock for the Python plugin, package and runtime |

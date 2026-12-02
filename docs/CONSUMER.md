@@ -4,7 +4,7 @@ The local package runs two unmodified controls before each intervention and reco
 
 ## Install the local build
 
-Use CPython 3.12.4, Gauge CLI 1.6.35 with Python plugin 0.5.3, GetGauge 0.5.3, and Playwright 1.65.2 with Chrome Headless Shell 159.0.8154.6. Create the `.quality` directory and run the [Gauge setup script](../scripts/setup_gauge.py) with a fresh staging path. Run provisioning with network access before starting the local campaign.
+Use CPython 3.12.4, Gauge CLI 1.6.35, and Playwright 1.65.2 with Chrome Headless Shell 159.0.8154.6. The [runner lock](../mutant/requirements-gauge-runner.txt) selects the matching Gauge Python plugin and GetGauge version. Create the `.quality` directory and run the [Gauge setup script](../scripts/setup_gauge.py) with a fresh staging path. Provisioning downloads the verified assets before the offline install and campaign.
 
 ```text
 python -m pip install --only-binary=:all: --require-hashes -r requirements-consumer.txt
