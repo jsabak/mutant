@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add an optional NiceGUI label adapter for caller-owned synchronous Playwright contexts, with a synthetic Gauge example, display evidence and replay. [NiceGUI guide](docs/NICEGUI.md)
+
 ## 0.1.0
 
 - Plan, run and replay isolated mutation campaigns for Gauge and synchronous Playwright Python.

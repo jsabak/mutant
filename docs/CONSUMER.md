@@ -44,6 +44,8 @@ Supply immutable HTML and JSON bytes for the local server. The browser reads the
 
 ## Limits, CI and extensions
 
+For NiceGUI, use the standalone label adapter in your existing Gauge project or run the fixed synthetic example with its dedicated launcher. [NiceGUI guide](NICEGUI.md)
+
 Set `seconds`, `experiment_seconds` and `max_mutants` in the `[limits]` table. An incomplete report retains pending IDs. Native cleanup can run after a deadline. An active output watchdog polls native captures and interrupts excessive output.
 
 Configure explicit per-family thresholds with `[thresholds.behavior]`, `[thresholds.spec]` or `[thresholds.test_code]`. Values from zero to one are accepted for `detection_rate`, `activation_coverage` and `conclusive_coverage`.
