@@ -16,7 +16,9 @@ MUTANT is a Python tool for assessing black-box test automation built with **Gau
 
 Build and run the [local package and inventory example](docs/CONSUMER.md). For development, follow [START_HERE.md](START_HERE.md) and [BOOTSTRAP_PROMPT.md](BOOTSTRAP_PROMPT.md). See the [roadmap](docs/ROADMAP.md) and [project state](PROJECT_STATE.md) for verified milestones.
 
-If you installed an archive, use the matching GitHub source checkout for the [consumer walkthrough and examples](https://github.com/jsabak/mutant/tree/v0.1.0).
+Use the optional browser adapter to measure whether a Gauge scenario detects a changed NiceGUI label. [NiceGUI guide](docs/NICEGUI.md)
+
+If you installed an archive, use the matching GitHub source checkout for the [consumer walkthrough and examples](https://github.com/jsabak/mutant/tree/v0.2.0).
 
 The M1 [behavior classifier](mutant/classifier.py) accepts normalized evidence and returns a disposition and a reason. Run its contract tests with `python -m unittest discover -s tests -v`. The [M1 evidence report](evidence/M1-classifier.md) shows the decisions for the recorded checkout cases.
 

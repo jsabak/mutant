@@ -17,6 +17,8 @@ Initial target is a known local fixture JSON GET response. The route intercepts 
 
 Record target match, matched occurrence, response content type/status, before/after hashes of canonical payload or bytes (and small synthetic/redacted values when allowed), applied operator, fulfillment success and browser-side evidence that the changed response reached its consumer. A handler call or route match alone does not establish a delivered, observable mutation. If delivery cannot be proven, classify as inconclusive, not survived/killed. Use a fixed synthetic app that displays the response value and a capture of browser-observed data for the PoC. Do not alter the oracle to prove activation. If the UI reconstructs or ignores a field, report this limitation: the mutation was delivered but a business-level effect may not have occurred. Distinguish delivery from propagation to the assertion; label unsupported propagation/attribution rather than claiming universal defect simulation. Future DOM observation changes require an ADR, must remain client-side and must not modify app source/deployment or mask the relevant oracle.
 
+The optional NiceGUI adapter applies the same controls and attribution rules to one incoming Socket.IO label update over WebSocket. The adapter verifies the display before the existing assertion. [NiceGUI guide](NICEGUI.md)
+
 ## Classification — dimensions, not one overloaded boolean
 
 | Dimension | Values (proposed stable enum) |

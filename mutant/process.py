@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, cast
 
@@ -93,16 +95,14 @@ def research_environment(source: dict[str, str]) -> dict[str, str]:
 
 if sys.platform == "win32":
 
-    def _run(
+    @contextmanager
+    def _windows_process(
         argv: list[str],
         cwd: Path,
         env: dict[str, str],
-        timeout: float,
         output: BinaryIO | int,
-        errors: BinaryIO,
-        _status_file: Path,
-        max_output: int | None,
-    ) -> int | None:
+        errors: BinaryIO | int,
+    ) -> Iterator[subprocess.Popen[bytes]]:
         gate = Path(__file__).with_name("_runner_gate.py")
         with WindowsJob() as job:
             interpreter = Path(sys.base_prefix) / "python.exe"
@@ -126,10 +126,7 @@ if sys.platform == "win32":
                 assigned = True
                 with gate_input:
                     gate_input.write(b"1")
-                try:
-                    return _wait_process(process, timeout, output, errors, max_output)
-                except subprocess.TimeoutExpired:
-                    return None
+                yield process
             finally:
                 if assigned:
                     job.stop(CLEANUP_SECONDS)
@@ -137,6 +134,22 @@ if sys.platform == "win32":
                     gate_input.close()
                     process.kill()
                 process.wait(timeout=CLEANUP_SECONDS)
+
+    def _run(
+        argv: list[str],
+        cwd: Path,
+        env: dict[str, str],
+        timeout: float,
+        output: BinaryIO | int,
+        errors: BinaryIO,
+        _status_file: Path,
+        max_output: int | None,
+    ) -> int | None:
+        with _windows_process(argv, cwd, env, output, errors) as process:
+            try:
+                return _wait_process(process, timeout, output, errors, max_output)
+            except subprocess.TimeoutExpired:
+                return None
 
 else:
 

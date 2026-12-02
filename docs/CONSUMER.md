@@ -12,7 +12,7 @@ python scripts/setup_gauge.py .quality/gauge
 python -m pip install --no-index --no-build-isolation --no-deps --require-hashes --find-links .quality/gauge -r requirements-gauge-runner.txt
 python -m playwright install chromium --only-shell
 python scripts/build_local.py .quality/local-dist
-python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.1.0-py3-none-any.whl
+python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.2.0-py3-none-any.whl
 ```
 
 Set `GAUGE_HOME` to the absolute path of `.quality/gauge/gauge-home` and add the absolute path of `.quality/gauge/bin` to the front of `PATH`. For a released wheel, use the consumer guide at its Git tag to get the matching toolchain. The `mutant` project on PyPI belongs to a different tool. Supply the preinstalled browser path through `PLAYWRIGHT_BROWSERS_PATH` when needed. For an isolated Linux host library directory, pass `--browser-libs DIRECTORY` to `doctor`, `run` and `replay`.
@@ -43,6 +43,8 @@ Use `mutant.instrumentation.observed_page(browser)` around the page interaction 
 Supply immutable HTML and JSON bytes for the local server. The browser reads the page and one exact bodyless GET for the response. Behavior changes replace one top-level integer and require evidence that the DOM displayed it. The adapter blocks further HTTP routes and keeps WebSockets local. Run trusted synthetic projects and fixture code that you own. Native Python test code executes with the caller's permissions. The synthetic runtime excludes remote targets, extra Gauge plugins, external fixture assets, Gauge concepts and tables, and async Playwright.
 
 ## Limits, CI and extensions
+
+For NiceGUI, use the standalone label adapter in your existing Gauge project or run the fixed synthetic example with its dedicated launcher. [NiceGUI guide](NICEGUI.md)
 
 Set `seconds`, `experiment_seconds` and `max_mutants` in the `[limits]` table. An incomplete report retains pending IDs. Native cleanup can run after a deadline. An active output watchdog polls native captures and interrupts excessive output.
 

@@ -26,6 +26,8 @@ The SUT is a fixed artifact. Network behavior mutations alter the response deliv
 
 ## Functional requirements
 
+The optional NiceGUI slice extends the incoming boundary to one local Socket.IO label update. [ADR-0014](adr/ADR-0014-nicegui-label-updates.md)
+
 | ID | Requirement |
 |---|---|
 | FR-01 | Discover supported Gauge/Python sites; list unsupported sites and reasons, not silent omissions. |
