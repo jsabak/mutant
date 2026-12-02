@@ -1,0 +1,2 @@
+# GetGauge is supplied by its hash-verified source archive.
+getgauge==0.5.3 --hash=sha256:7b3f2886acef61906e7a704403227990722bcd098ee2dc2b7e49a72b1fc9ad6f

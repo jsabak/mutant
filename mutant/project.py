@@ -13,6 +13,7 @@ from .browser_boundary import MAX_BODY
 from .campaign import Limits, Thresholds
 from .checkout_evidence import Selection
 from .extensions import OperatorRegistry
+from .gauge_runner import GETGAUGE_VERSION
 from .identity import canonical_id
 from .probe import HTTP_REPLACE, Probe, fixture_path, strict_object
 from .report import MAX_PLANNED, Entry, Family
@@ -24,7 +25,7 @@ STEP_PATTERN = r"step_impl/[a-zA-Z0-9_-]+\.py"
 VERSIONS = {
     "python": "3.12.4",
     "gauge": "1.6.35",
-    "getgauge": "0.5.1",
+    "getgauge": GETGAUGE_VERSION,
     "playwright": "1.65.2",
     "chromium": "159.0.8154.6",
 }

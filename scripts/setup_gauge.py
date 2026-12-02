@@ -2,17 +2,21 @@
 
 import argparse
 import hashlib
+import json
 import os
 import platform
+import re
 import subprocess
+import sys
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from uuid import uuid4
 from zipfile import ZipFile
 
 GAUGE_VERSION = "1.6.35"
-PLUGIN_VERSION = "0.5.1"
 BINARIES = {
     "Linux": (
         "linux",
@@ -25,13 +29,96 @@ BINARIES = {
         "dc5d7c76c23a3e4412d769617f3fe1247828bbbca0c66643cb31a41f8ab7bd29",
     ),
 }
-PLUGIN_SHA256 = "231b33905b8e5d2a62ea2b08681ac8ff388cc4870127cdba3b1da24efc70bfbe"
-GETGAUGE_SHA256 = "8e6c61ede7986aacd05bd6a871a48e000ea6601189c3128bc2aeabcf2f00c0f7"
-GETGAUGE_URL = (
-    "https://files.pythonhosted.org/packages/82/30/"
-    "791d1c3925348e95c7cfbe97d3ac44f55afa3d77c9310e2a7c15b420eadc/"
-    "getgauge-0.5.1.tar.gz"
-)
+
+
+class RejectMetadataRedirects(HTTPRedirectHandler):
+    def redirect_request(
+        self, req: Request, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
+        return None
+
+
+def release_metadata(request: Request) -> dict[str, Any]:
+    limit = 1024 * 1024
+    opener = build_opener(RejectMetadataRedirects())
+    try:
+        with opener.open(request, timeout=30) as response:
+            body = response.read(limit + 1)
+    except HTTPError as error:
+        host = urlsplit(request.full_url).hostname
+        rate_limited = error.code == 429 or (
+            error.code == 403
+            and (
+                error.headers.get("X-RateLimit-Remaining") == "0"
+                or "Retry-After" in error.headers
+            )
+        )
+        error.close()
+        detail = " (API rate limit)" if rate_limited else ""
+        raise RuntimeError(
+            f"Release metadata request to {host} failed: HTTP {error.code}{detail}"
+        ) from None
+    if len(body) > limit:
+        raise ValueError("Unexpected release metadata size")
+    data = json.loads(body)
+    if not isinstance(data, dict):
+        raise ValueError("Unexpected release metadata format")
+    return data
+
+
+def getgauge_download(version: str, hashes: frozenset[str]) -> tuple[str, str, str]:
+    filename = f"getgauge-{version}.tar.gz"
+    release = release_metadata(
+        Request(f"https://pypi.org/pypi/getgauge/{version}/json")
+    )
+    for asset in release["urls"]:
+        if (
+            asset.get("filename") == filename
+            and asset.get("packagetype") == "sdist"
+            and asset.get("yanked") is False
+            and asset["digests"]["sha256"] in hashes
+        ):
+            url = asset["url"]
+            parts = urlsplit(url)
+            if (
+                parts.scheme == "https"
+                and parts.netloc == "files.pythonhosted.org"
+                and parts.path.startswith("/packages/")
+                and parts.path.endswith(f"/{filename}")
+                and not (parts.query or parts.fragment)
+            ):
+                return filename, url, asset["digests"]["sha256"]
+    raise ValueError(f"No GetGauge {version} source archive matches the lock")
+
+
+def plugin_download(
+    version: str, *, github_token: str | None = None
+) -> tuple[str, str, str]:
+    tag = f"v{version}"
+    filename = f"gauge-python-{version}.zip"
+    url = f"https://github.com/getgauge/gauge-python/releases/download/{tag}/{filename}"
+    request = Request(
+        f"https://api.github.com/repos/getgauge/gauge-python/releases/tags/{tag}"
+    )
+    if github_token:
+        request.add_unredirected_header("Authorization", f"Bearer {github_token}")
+    release = release_metadata(request)
+    if (
+        release["tag_name"] == tag
+        and release["draft"] is False
+        and release["prerelease"] is False
+    ):
+        for asset in release["assets"]:
+            digest = asset.get("digest")
+            if (
+                asset.get("name") == filename
+                and asset.get("browser_download_url") == url
+                and asset.get("state") == "uploaded"
+                and isinstance(digest, str)
+                and re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+            ):
+                return filename, url, digest.removeprefix("sha256:")
+    raise ValueError(f"No published SHA-256 digest for Gauge Python {version}")
 
 
 def download(url: str, expected: str, destination: Path) -> None:
@@ -61,9 +148,15 @@ def download(url: str, expected: str, destination: Path) -> None:
 
 
 def setup(stage: Path) -> None:
+    from mutant.gauge_runner import GETGAUGE_HASHES, GETGAUGE_VERSION
+
     if platform.machine().lower() not in {"amd64", "x86_64"}:
         raise ValueError("The hosted consumer check expects an x64 runner")
     asset, executable, checksum = BINARIES[platform.system()]
+    plugin_zip, plugin_url, plugin_hash = plugin_download(
+        GETGAUGE_VERSION, github_token=os.environ.pop("MUTANT_GITHUB_TOKEN", None)
+    )
+    sdist, sdist_url, sdist_hash = getgauge_download(GETGAUGE_VERSION, GETGAUGE_HASHES)
     stage = stage.absolute()
     stage.mkdir()
     binary_dir = stage / "bin"
@@ -88,14 +181,13 @@ def setup(stage: Path) -> None:
         ]
         gauge.write_bytes(archive.read(member))
     gauge.chmod(0o755)
-    plugin_zip = f"gauge-python-{PLUGIN_VERSION}.zip"
     plugin = stage / plugin_zip
-    download(
-        f"https://github.com/getgauge/gauge-python/releases/download/v{PLUGIN_VERSION}/{plugin_zip}",
-        PLUGIN_SHA256,
-        plugin,
+    download(plugin_url, plugin_hash, plugin)
+    download(sdist_url, sdist_hash, stage / sdist)
+    print(
+        f"Verified Gauge Python {GETGAUGE_VERSION} archive SHA-256 {plugin_hash}",
+        flush=True,
     )
-    download(GETGAUGE_URL, GETGAUGE_SHA256, stage / "getgauge-0.5.1.tar.gz")
     env = {
         **os.environ,
         "GAUGE_HOME": str(gauge_home),
@@ -111,6 +203,7 @@ def setup(stage: Path) -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", type=Path)
     setup(parser.parse_args().stage)
