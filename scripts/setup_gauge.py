@@ -6,7 +6,9 @@ import os
 import platform
 import subprocess
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import urlopen
+from uuid import uuid4
 from zipfile import ZipFile
 
 GAUGE_VERSION = "1.6.35"
@@ -34,8 +36,24 @@ GETGAUGE_URL = (
 
 def download(url: str, expected: str, destination: Path) -> None:
     limit = 64 * 1024 * 1024
-    with urlopen(url, timeout=30) as response:  # nosec B310 - fixed upstream HTTPS asset
-        data = response.read(limit + 1)
+    request_url = url
+    for attempt in range(3):
+        try:
+            with urlopen(request_url, timeout=30) as response:  # nosec B310 - fixed HTTPS asset
+                data = response.read(limit + 1)
+            break
+        except HTTPError as error:
+            error.close()
+            if (
+                error.code != 618
+                or not url.startswith("https://github.com/")
+                or attempt == 2
+            ):
+                raise RuntimeError(
+                    f"Download failed for {destination.name}: HTTP {error.code}"
+                ) from None
+            # Request a fresh redirect from GitHub after an expired signed asset URL.
+            request_url = f"{url}?mutant_retry={uuid4().hex}"
     if len(data) > limit or hashlib.sha256(data).hexdigest() != expected:
         raise ValueError(f"Unexpected size or checksum for {destination.name}")
     with destination.open("xb") as output:
