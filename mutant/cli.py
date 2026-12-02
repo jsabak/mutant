@@ -6,22 +6,22 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 
 from .campaign import Exit, exit_for, run_campaign
-from .project import Project, load_project
+from .nicegui_plan import discover_labels
+from .project import load_project
 from .report import REPORT_LIMIT, load_report, render_html
 from .workspace import checked_directory, read_member
 
 
-def _outside(project: Project, path: Path) -> Path:
+def _outside(root: Path, path: Path) -> Path:
     if ".." in path.parts:
         raise ValueError("Output paths must not contain traversal components")
     destination = checked_directory(path.parent) / path.name
-    if destination.is_relative_to(project.root) or project.root.is_relative_to(
-        destination
-    ):
+    if destination.is_relative_to(root) or root.is_relative_to(destination):
         raise ValueError("Write output in a separate path outside the original project")
     return destination
 
@@ -49,7 +49,9 @@ def main(argv: list[str] | None = None) -> int:
     plan = command.add_parser("plan", help="plan declared or discovered sites offline")
     _project_flags(plan)
     plan.add_argument(
-        "--discover", action="store_true", help="discover supported testware mutations"
+        "--discover",
+        action="store_true",
+        help="discover supported and allowlisted mutations",
     )
     plan.add_argument("--output", required=True, type=Path)
     run = command.add_parser("run", help="run a verified, current plan")
@@ -89,12 +91,23 @@ def main(argv: list[str] | None = None) -> int:
             except RecursionError as error:
                 raise ValueError("Invalid plan JSON structure") from error
             discover = isinstance(document, dict) and "discovery" in document
+            if discover and document.get("discovery") == {"backend": "nicegui"}:
+                raise ValueError(
+                    "Use python -m examples.nicegui_demo to run or replay a NiceGUI plan"
+                )
+        if args.command == "plan" and discover:
+            root = checked_directory(args.project)
+            raw = read_member(root, args.config)
+            if tomllib.loads(raw.decode("utf-8")).get("backend") == "nicegui":
+                payload = discover_labels(root, args.config).plan
+                _save(_outside(root, args.output), payload)
+                return Exit.PASS
         project = load_project(args.project, args.config, discover=discover)
         if args.command == "plan":
             payload = project.plan_bytes()
             if len(payload) > REPORT_LIMIT:
                 raise ValueError("The plan exceeds the supported size")
-            _save(_outside(project, args.output), payload)
+            _save(_outside(project.root, args.output), payload)
             return Exit.PASS
 
         if plan_bytes is not None and plan_bytes != project.plan_bytes():
@@ -115,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.mutant not in planned:
                 raise ValueError("The requested mutant is absent from the current plan")
             planned = {args.mutant: planned[args.mutant]}
-        output = _outside(project, args.output_dir)
+        output = _outside(project.root, args.output_dir)
         output.mkdir()
         try:
             native = NativeRunner(project, output, args.browser_libs)

@@ -43,6 +43,17 @@ Discovery parses the selected Gauge spec offline and proposes removing one step 
 
 The plan lists source locations and reasons for skipped scenarios and helpers. An empty set of eligible mutations is an input error. The campaign budget still limits execution. Use the same `--config` for `run` and `replay`, which verify the plan before executing it. To check the toolchain first, run `mutant doctor --discover --project examples/inventory --config discovery.toml`.
 
+## Discover HTTP response mutations
+
+The [HTTP discovery example](../examples/inventory/http-discovery.toml) lists the permitted `stock` field, its original value, and the allowed replacements for each scenario. MUTANT emits one trial per listed replacement. The existing HTTP adapter handles one top-level integer field in the declared loopback GET response. The oracle names the Gauge step and source assertion. In its failure message, `{changed}` is replaced by the selected integer. The plan includes the field, original value and replacement for each trial.
+
+```text
+mutant plan --discover --project examples/inventory --config http-discovery.toml --output http-plan.json
+mutant run --project examples/inventory --config http-discovery.toml --plan-file http-plan.json --output-dir http-run
+```
+
+Omit `discovery.probe` for HTTP-only discovery. Include it to also discover testware mutations. Each campaign selects one Gauge `.spec` file. To cover multiple files, use one config and plan per file. See the [NiceGUI guide](NICEGUI.md) for allowlisted label updates.
+
 The [JSON schema](../mutant/report-v1.schema.json) describes the versioned report. The HTML shows the same dispositions, reasons and family metrics. `evidence.jsonl` contains scenario identity, the selected path and response-field pointer, corroborated browser version and payload digests, and testware edit digests. Native stack text and arbitrary payloads stay out of these artifacts.
 
 The conditional rate uses `DETECTED / (DETECTED + SURVIVED)` in each family. Activation and conclusive coverage use all planned entries, including pending and excluded entries. A missing denominator has no rate.

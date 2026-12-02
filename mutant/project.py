@@ -138,6 +138,12 @@ class Project:
                 row.update(
                     member=edit.target.member, line=edit.line, scope=edit.target.scope
                 )
+            if self.discovery_skips is not None and trial.row.operator == HTTP_REPLACE:
+                row.update(
+                    field=trial.probe.field,
+                    original=trial.probe.original,
+                    replacement=trial.probe.changed,
+                )
             experiments.append(row)
         result = {
             "schema_version": 1,
@@ -248,18 +254,80 @@ def _trial(
     )
 
 
+def _http_declarations(settings: Any) -> list[dict[str, Any]]:
+    if not isinstance(settings, list) or len(settings) > MAX_PLANNED:
+        raise ValueError("Declare a bounded list of HTTP discovery targets")
+    experiments: list[dict[str, Any]] = []
+    for target in settings:
+        if not isinstance(target, dict) or target.keys() != {
+            "scenario",
+            "field",
+            "locator",
+            "original",
+            "values",
+            "oracle",
+        }:
+            raise ValueError(
+                "Declare one HTTP field, scenario, allowed values and oracle"
+            )
+        values = target["values"]
+        if (
+            not isinstance(values, list)
+            or not 1 <= len(values) <= MAX_PLANNED - len(experiments)
+            or any(type(value) is not int for value in values)
+            or len(set(values)) != len(values)
+        ):
+            raise ValueError("HTTP discovery values must be bounded, distinct integers")
+        oracle = target["oracle"]
+        if (
+            not isinstance(oracle, dict)
+            or oracle.keys() != {"step", "member", "function", "failure"}
+            or not isinstance(oracle["failure"], str)
+        ):
+            raise ValueError("HTTP discovery needs an exact oracle failure message")
+        declared_oracle = Oracle(**oracle)
+        probe = {key: target[key] for key in ("field", "locator", "original")}
+        for value in values:
+            Probe(**probe, changed=value)
+            selected = replace(
+                declared_oracle,
+                failure=declared_oracle.failure.replace("{changed}", str(value)),
+            )
+            experiments.append(
+                {
+                    "scenario": target["scenario"],
+                    "operator": HTTP_REPLACE,
+                    "probe": {**probe, "changed": value},
+                    "oracle": {**oracle, "failure": selected.failure},
+                }
+            )
+    return experiments
+
+
 def _discover(
     settings: Any, spec: str, steps: list[str], files: dict[str, bytes]
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    if not isinstance(settings, dict) or settings.keys() - {"probe", "playwright"}:
-        raise ValueError("Discovery needs a [discovery] table with a fixture probe")
-    probe: dict[str, Any] = settings["probe"]
+    if not isinstance(settings, dict) or settings.keys() - {
+        "probe",
+        "playwright",
+        "http",
+    }:
+        raise ValueError(
+            "Discovery needs a [discovery] table with a fixture probe or HTTP targets"
+        )
+    probe = settings.get("probe")
     helpers = settings.get("playwright", [])
     if not isinstance(helpers, list) or len(helpers) > MAX_PLANNED:
         raise ValueError("Discovery needs a bounded list of Playwright helpers")
     scenarios = gauge_steps(files[spec])
-    experiments: list[dict[str, Any]] = []
+    experiments = _http_declarations(settings.get("http", []))
     skipped: list[dict[str, str]] = []
+    if probe is None:
+        if helpers or not experiments:
+            raise ValueError(
+                "Discovery needs a fixture probe for testware or at least one HTTP target"
+            )
+        return experiments, skipped
 
     def collect(
         scenario: str,

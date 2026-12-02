@@ -24,6 +24,73 @@ INVENTORY = Path(__file__).resolve().parents[1] / "examples/inventory"
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_http_discovery_expands_only_configured_fields_and_values(self) -> None:
+        project = load_project(INVENTORY, "http-discovery.toml", discover=True)
+        self.assertEqual(
+            {
+                (trial.row.scenario, trial.probe.field, trial.probe.changed)
+                for trial in project.trials
+            },
+            {
+                ("Stock count", "stock", 0),
+                ("Stock count", "stock", 12),
+                ("Stock status", "stock", 12),
+            },
+        )
+        self.assertEqual(project.plan_data()["discovery"]["skipped"], [])
+        for trial in project.trials:
+            self.assertEqual(trial.row.operator, "behavior.http.json.replace")
+            self.assertIsNone(trial.edit)
+            if trial.row.scenario == "Stock count":
+                assert trial.oracle is not None
+                self.assertEqual(
+                    trial.oracle.failure,
+                    f"Expected stock 7, observed {trial.probe.changed}",
+                )
+        self.assertEqual(
+            {row["replacement"] for row in project.plan_data()["experiments"]}, {0, 12}
+        )
+
+    def test_http_discovery_rejects_bad_allowlists(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            config = copied / "http-discovery.toml"
+            original = config.read_text(encoding="utf-8")
+            for before, after, reason in (
+                ("[0, 12]", "[]", "distinct integers"),
+                ("[0, 12]", "[12, 12]", "distinct integers"),
+                ("[0, 12]", "[true]", "distinct integers"),
+                ("[0, 12]", "[7]", "distinct safe integers"),
+                ("[0, 12]", "[9007199254740992]", "distinct safe integers"),
+                (
+                    "Expected stock 7, observed {changed}",
+                    "x" * 513,
+                    "Invalid declared Gauge oracle",
+                ),
+                (
+                    'field = "stock"',
+                    'field = "unknown"',
+                    "disagrees with the declared original",
+                ),
+                (
+                    'field = "stock"',
+                    'field = "stock"\npath = "/different"',
+                    "Declare one HTTP field",
+                ),
+                (
+                    'failure = "Expected stock 7, observed {changed}"',
+                    "failure = false",
+                    "exact oracle failure",
+                ),
+            ):
+                with self.subTest(after=after):
+                    config.write_text(
+                        original.replace(before, after, 1), encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(ValueError, reason):
+                        load_project(copied, "http-discovery.toml", discover=True)
+
     def test_discovery_requires_opt_in_and_respects_the_plan_limit(self) -> None:
         with self.assertRaisesRegex(ValueError, r"needs a \[discovery\] table"):
             load_project(INVENTORY, "campaign.toml", discover=True)
