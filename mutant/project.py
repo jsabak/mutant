@@ -24,7 +24,7 @@ STEP_PATTERN = r"step_impl/[a-zA-Z0-9_-]+\.py"
 VERSIONS = {
     "python": "3.12.4",
     "gauge": "1.6.35",
-    "getgauge": "0.5.1",
+    "getgauge": "0.5.3",
     "playwright": "1.65.2",
     "chromium": "159.0.8154.6",
 }

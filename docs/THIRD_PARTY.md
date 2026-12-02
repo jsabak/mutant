@@ -4,8 +4,8 @@ The MUTANT archives contain project sources and package metadata under [Apache-2
 
 | Component | Version | Upstream license or distribution terms |
 |---|---|---|
-| Gauge CLI and Gauge Python plugin | 1.6.35, 0.5.1 | Apache-2.0 for the Gauge CLI. Gauge Python reports MIT. [CLI license](https://github.com/getgauge/gauge/blob/v1.6.35/LICENSE) · [plugin project](https://github.com/getgauge/gauge-python/tree/v0.5.1) |
-| GetGauge | 0.5.1 | MIT in the installed distribution metadata. [GetGauge release](https://pypi.org/project/getgauge/0.5.1/) |
+| Gauge CLI and Gauge Python plugin | 1.6.35, 0.5.3 | Apache-2.0 for the Gauge CLI. Gauge Python reports MIT. [CLI license](https://github.com/getgauge/gauge/blob/v1.6.35/LICENSE) · [plugin project](https://github.com/getgauge/gauge-python/tree/v0.5.3) |
+| GetGauge | 0.5.3 | MIT in the installed distribution metadata. [GetGauge release](https://pypi.org/project/getgauge/0.5.3/) |
 | Playwright Python | 1.65.2 | Apache-2.0. The upstream wheel contains its own driver and notices. [Playwright Python release](https://pypi.org/project/playwright/1.65.2/) |
 | Chrome Headless Shell | 159.0.8154.6 | Provisioned by the official Playwright installer. Its upstream notices and the Chromium multi-license inventory apply to any separate browser redistribution. [Chromium source license](https://chromium.googlesource.com/chromium/src/+/main/LICENSE) |
 | Baron and RedBaron | 0.10.1, 0.9.2 | LGPLv3 or later as listed in the installed distributions. The archives do not include these dependencies. |
