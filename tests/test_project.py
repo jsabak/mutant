@@ -24,6 +24,120 @@ INVENTORY = Path(__file__).resolve().parents[1] / "examples/inventory"
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_folder_plan_qualifies_trials_by_spec_and_is_root_independent(self) -> None:
+        project = load_project(INVENTORY, "folder-discovery.toml", discover=True)
+        self.assertEqual(
+            project.specs,
+            ("specs/archive.spec", "specs/inventory.spec", "specs/queries/helper.spec"),
+        )
+        self.assertEqual(project.plan_data()["discovery"]["specs"], list(project.specs))
+        self.assertEqual(len(project.trials), 8)
+        self.assertEqual(
+            {row["spec"] for row in project.plan_data()["experiments"]},
+            set(project.specs),
+        )
+        primaries = [
+            trial
+            for trial in project.trials
+            if trial.row.operator == "behavior.http.json.replace"
+        ]
+        self.assertEqual(
+            {trial.spec for trial in primaries},
+            {"specs/archive.spec", "specs/inventory.spec"},
+        )
+        self.assertEqual({trial.row.scenario for trial in primaries}, {"Stock count"})
+        self.assertEqual(len({trial.row.id for trial in primaries}), 2)
+        helper = next(
+            trial for trial in project.trials if trial.row.family == "test_code"
+        )
+        self.assertEqual(helper.spec, "specs/queries/helper.spec")
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            self.assertEqual(
+                project.plan_bytes(),
+                load_project(
+                    copied, "folder-discovery.toml", discover=True
+                ).plan_bytes(),
+            )
+
+    def test_folder_plan_is_stale_when_a_spec_is_added(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            copied = directory / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            plan_path = directory / "plan.json"
+            output = directory / "run"
+            flags = ["--project", str(copied), "--config", "folder-discovery.toml"]
+            project = load_project(copied, "folder-discovery.toml", discover=True)
+            self.assertEqual(
+                main(["plan", *flags, "--discover", "--output", str(plan_path)]),
+                Exit.PASS,
+            )
+            (copied / "specs/queries/extra.spec").write_bytes(
+                (copied / "specs/archive.spec").read_bytes()
+            )
+            self.assertFalse(project.originals_intact())
+            stderr = StringIO()
+            with redirect_stderr(stderr):
+                result = main(
+                    [
+                        "run",
+                        *flags,
+                        "--plan-file",
+                        str(plan_path),
+                        "--output-dir",
+                        str(output),
+                    ]
+                )
+            self.assertEqual(result, Exit.INVALID_INPUT)
+            self.assertIn("The plan is stale", stderr.getvalue())
+            self.assertFalse(output.exists())
+
+    def test_folder_configuration_rejects_mixed_sources_and_cross_spec_bindings(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            config = copied / "folder-discovery.toml"
+            original = config.read_text(encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "spec_dir with discovery mode"):
+                load_project(copied, config.name)
+            for before, after, reason in (
+                (
+                    'spec_dir = "specs"',
+                    'spec_dir = "specs"\nspec = "specs/inventory.spec"',
+                    "spec_dir with discovery mode",
+                ),
+                (
+                    'spec_dir = "specs"',
+                    'spec_dir = "../specs"',
+                    "portable relative path",
+                ),
+                (
+                    'spec = "specs/queries/helper.spec"',
+                    'spec = "specs/archive.spec"',
+                    "scenario in its selected spec",
+                ),
+                (
+                    'spec = "specs/queries/helper.spec"',
+                    'spec = "specs/other.spec"',
+                    "scenario in its selected spec",
+                ),
+                (
+                    'spec = "specs/inventory.spec"',
+                    'spec = "../elsewhere.spec"',
+                    "scenario in its selected spec",
+                ),
+            ):
+                with self.subTest(after=after):
+                    config.write_text(
+                        original.replace(before, after, 1), encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(ValueError, reason):
+                        load_project(copied, config.name, discover=True)
+
     def test_http_discovery_expands_only_configured_fields_and_values(self) -> None:
         project = load_project(INVENTORY, "http-discovery.toml", discover=True)
         self.assertEqual(

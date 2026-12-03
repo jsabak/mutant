@@ -20,3 +20,4 @@ Accepted records encode explicit owner constraints or methodological invariants 
 | [ADR-0014](ADR-0014-nicegui-label-updates.md) | Accepted | Incoming NiceGUI label updates at the Playwright WebSocket boundary |
 | [ADR-0015](ADR-0015-testware-discovery.md) | Accepted | Offline discovery of bounded Gauge and Playwright testware mutations |
 | [ADR-0016](ADR-0016-behavior-discovery.md) | Accepted | Offline expansion of allowlisted HTTP and NiceGUI response mutations |
+| [ADR-0017](ADR-0017-spec-folder-discovery.md) | Accepted | File-qualified Gauge discovery across a bounded spec tree |

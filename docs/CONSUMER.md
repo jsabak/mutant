@@ -52,7 +52,18 @@ mutant plan --discover --project examples/inventory --config http-discovery.toml
 mutant run --project examples/inventory --config http-discovery.toml --plan-file http-plan.json --output-dir http-run
 ```
 
-Omit `discovery.probe` for HTTP-only discovery. Include it to also discover testware mutations. Each campaign selects one Gauge `.spec` file. To cover multiple files, use one config and plan per file. See the [NiceGUI guide](NICEGUI.md) for allowlisted label updates.
+Omit `discovery.probe` for HTTP-only discovery. Include it to also discover testware mutations. See the [NiceGUI guide](NICEGUI.md) for allowlisted label updates.
+
+## Discover a folder of Gauge specs
+
+Set `spec_dir = "specs"` in place of `spec` to discover a single campaign for the entire Gauge specs tree. You can also select a subtree such as `specs/queries`. Discovery includes nested `.spec` files, fingerprints their paths and contents, and rejects links, case collisions, and unsupported spec syntax. The current bounds are 100 specs and 2,000 inspected directory entries.
+
+```text
+mutant plan --discover --project examples/inventory --config folder-discovery.toml --output folder-plan.json
+mutant run --project examples/inventory --config folder-discovery.toml --plan-file folder-plan.json --output-dir folder-run
+```
+
+The [folder config](../examples/inventory/folder-discovery.toml) uses three specs, including a nested spec and a scenario name reused in two files. Each HTTP target and Playwright binding supplies its own project-relative `spec` path. Gauge step discovery already knows the file for each candidate. The plan and native evidence carry that path alongside the scenario name and trial ID. All trials share the campaign budget. Adding, removing, renaming or editing a spec invalidates the plan. To replay a trial, use its ID with the same config and plan.
 
 The [JSON schema](../mutant/report-v1.schema.json) describes the versioned report. The HTML shows the same dispositions, reasons and family metrics. `evidence.jsonl` contains scenario identity, the selected path and response-field pointer, corroborated browser version and payload digests, and testware edit digests. Native stack text and arbitrary payloads stay out of these artifacts.
 
@@ -60,7 +71,7 @@ The conditional rate uses `DETECTED / (DETECTED + SURVIVED)` in each family. Act
 
 ## Adapt your synthetic project
 
-Declare one Gauge spec, an explicit `step_impl/__init__.py` and the Python step modules. Use a simple Markdown spec with unique headings, ordinary steps and quoted literal arguments. Gauge validates original and variant bindings. Use a dedicated synchronous Playwright module with one typed helper and literal locators for Python edits.
+Declare a Gauge spec or a discovery subtree, an explicit `step_impl/__init__.py` and the Python step modules. Use simple Markdown specs with unique headings within each file, ordinary steps and quoted literal arguments. Gauge validates original and variant bindings. Use a dedicated synchronous Playwright module with one typed helper and literal locators for Python edits.
 
 Use `mutant.instrumentation.observed_page(browser)` around the page interaction in your browser setup. The hook opens a fresh context and observes the configured DOM field. Add an after-step hook that calls `record_gauge_step`. Wrap the selected Python helper with `run_playwright_helper(helper, page)` to prove that the copied function ran. The [example step definitions](../examples/inventory/step_impl/inventory.py) show the three hooks. For response mutations, associate the relevant Gauge step, source file, unique Python assertion and expected failure text with the intervention.
 

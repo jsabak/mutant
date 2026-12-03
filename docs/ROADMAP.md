@@ -41,4 +41,6 @@ Testware discovery covers Gauge step removal and Playwright text assertion inver
 
 Behavior discovery covers configured integer alternatives in HTTP responses and configured text alternatives in the NiceGUI demo. [Behavior discovery evidence](../evidence/behavior-discovery.md)
 
+Gauge discovery can plan a bounded spec subtree under one campaign budget. [Folder discovery evidence](../evidence/spec-folder-discovery.md)
+
 Keep work items small (one requirement/experiment or coherent slice); tag risk R0–R3 and acceptance IDs. No calendar estimates without measured data. Record blocked work and continue independent work. Do not over-engineer a general adapter API to support hypothetical tools. Every new dependency/feature must explain saved maintenance or verification effort versus review burden.

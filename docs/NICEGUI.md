@@ -44,7 +44,7 @@ observation = adapter.observe()
 
 The numeric `element_id` is the part after `ng-` on the rendered label's browser ID. Inspect it in a normal synthetic session and make sure it remains stable across equivalent pages. Use complete expected and replacement strings. The [demo declaration](../examples/nicegui_demo/mutation.toml) keeps both scenarios on the same mutation. Start the target with a distinct initial label value. Use the same synthetic dataset, target, trigger and context configuration in both controls and the variant. Pass `enabled=False` for controls and `True` for the variant. Keep the adapter attached through context teardown and collect `observe()` before the relevant assertion. The adapter returns screen evidence and the consumer's runner owns assertion attribution. [Example Gauge steps](../examples/nicegui_demo/step_impl/nicegui_steps.py)
 
-The general HTTP runner requires immutable HTML and JSON bytes, one Gauge spec, explicitly listed steps and its bounded Gauge grammar. The `examples.nicegui_demo` launcher runs the NiceGUI fixture and reuses MUTANT's native Gauge evidence, classification, JSON/HTML and replay. An existing Gauge project can install the adapter and call it from its own runner.
+The general HTTP runner requires immutable HTML and JSON bytes, a Gauge spec or discovery subtree, explicitly listed steps and its bounded Gauge grammar. The `examples.nicegui_demo` launcher runs the NiceGUI fixture and reuses MUTANT's native Gauge evidence, classification, JSON/HTML and replay. An existing Gauge project can install the adapter and call it from its own runner.
 
 ## Discover allowlisted label updates
 
