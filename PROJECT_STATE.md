@@ -1,8 +1,8 @@
 # Project state — living handoff
 
-**Status:** M0 through M4 are complete. [MUTANT 0.2.0](https://github.com/jsabak/mutant/releases/tag/v0.2.0) was published on 2026-12-02 from tag `v0.2.0` at `78455f6`. GitHub lists it as Latest and reports the verified SHA-256 digests for both the wheel and source archive.
+**Status:** M0 through M4 are complete. Version `0.3.0` includes discovery for testware, allowlisted responses and Gauge spec folders. [GitHub releases](https://github.com/jsabak/mutant/releases) · [Changelog](CHANGELOG.md)
 
-**Product name:** MUTANT — MUTANT Uncovers Testware Assumptions Nobody Tested. Primary brand color: `#D17000`. The owner selected `mutant` 0.1.0, Apache-2.0 and the public GitHub repository `jsabak/mutant`. The source release includes both [mascot variants](assets/branding/README.md).
+**Product name:** MUTANT — MUTANT Uncovers Testware Assumptions Nobody Tested. Primary brand color: `#D17000`. The owner selected `mutant`, Apache-2.0 and the public GitHub repository `jsabak/mutant`. The source release includes both [mascot variants](assets/branding/README.md).
 
 ## Current milestone
 
