@@ -17,8 +17,17 @@ from .gauge_runner import GETGAUGE_VERSION
 from .identity import canonical_id
 from .probe import HTTP_REPLACE, Probe, fixture_path, strict_object
 from .report import MAX_PLANNED, Entry, Family
-from .testware import Operator, Plan, Target, UnsupportedTestware, gauge_selection, plan
-from .workspace import checked_directory, read_member, relative_member
+from .testware import (
+    Operator,
+    Plan,
+    Target,
+    UnsupportedTestware,
+    gauge_selection,
+    gauge_steps,
+    plan,
+    playwright_assertions,
+)
+from .workspace import checked_directory, read_member, relative_member, spec_members
 
 SPEC_PATTERN = r"specs/[a-zA-Z0-9_-]+\.spec"
 STEP_PATTERN = r"step_impl/[a-zA-Z0-9_-]+\.py"
@@ -83,13 +92,15 @@ class Trial:
     oracle: Oracle | None
     edit: Plan | None
     unsupported: str | None
+    spec: str
 
     def intervention(self) -> tuple[object, ...]:
         if self.unsupported is not None:
             return (self.row.id,)
         if self.edit is not None:
-            return (self.selection, self.edit.target.member, self.edit.after)
+            return (self.spec, self.selection, self.edit.target.member, self.edit.after)
         return (
+            self.spec,
             self.selection,
             self.probe.field,
             self.probe.original,
@@ -101,7 +112,7 @@ class Trial:
 class Project:
     root: Path
     config: str
-    spec: str
+    specs: tuple[str, ...]
     step_sources: tuple[str, ...]
     html: str
     api_source: str
@@ -111,23 +122,51 @@ class Project:
     thresholds: dict[Family, Thresholds]
     fingerprint: str
     trials: tuple[Trial, ...]
+    discovery_skips: tuple[dict[str, str], ...] | None = None
+    spec_dir: str | None = None
+
+    @property
+    def spec(self) -> str:
+        if len(self.specs) != 1:
+            raise ValueError("A folder campaign has a separate spec for each trial")
+        return self.specs[0]
 
     def plan_data(self) -> dict[str, Any]:
-        return {
+        experiments = []
+        for trial in self.trials:
+            edit = trial.edit
+            row: dict[str, str | int | None] = {
+                "id": trial.row.id,
+                "family": trial.row.family,
+                "operator": trial.row.operator,
+                "scenario": trial.row.scenario,
+                "edit": edit.id if edit else None,
+                "unsupported": trial.unsupported,
+            }
+            if self.spec_dir is not None:
+                row["spec"] = trial.spec
+            if self.discovery_skips is not None and edit is not None:
+                row.update(
+                    member=edit.target.member, line=edit.line, scope=edit.target.scope
+                )
+            if self.discovery_skips is not None and trial.row.operator == HTTP_REPLACE:
+                row.update(
+                    field=trial.probe.field,
+                    original=trial.probe.original,
+                    replacement=trial.probe.changed,
+                )
+            experiments.append(row)
+        result = {
             "schema_version": 1,
             "fingerprint": self.fingerprint,
-            "experiments": [
-                {
-                    "id": trial.row.id,
-                    "family": trial.row.family,
-                    "operator": trial.row.operator,
-                    "scenario": trial.row.scenario,
-                    "edit": trial.edit.id if trial.edit else None,
-                    "unsupported": trial.unsupported,
-                }
-                for trial in self.trials
-            ],
+            "experiments": experiments,
         }
+        if self.discovery_skips is not None:
+            details: dict[str, Any] = {"skipped": list(self.discovery_skips)}
+            if self.spec_dir is not None:
+                details["specs"] = list(self.specs)
+            result["discovery"] = details
+        return result
 
     def plan_bytes(self) -> bytes:
         return (
@@ -135,7 +174,10 @@ class Project:
         ).encode()
 
     def originals_intact(self) -> bool:
-        return all(
+        return (
+            self.spec_dir is None
+            or spec_members(self.root, self.spec_dir) == self.specs
+        ) and all(
             read_member(self.root, name) == body for name, body in self.files.items()
         )
 
@@ -226,11 +268,219 @@ def _trial(
         oracle,
         edit,
         unsupported,
+        spec,
     )
 
 
+def _http_declarations(settings: Any, *, folder: bool) -> list[dict[str, Any]]:
+    if not isinstance(settings, list) or len(settings) > MAX_PLANNED:
+        raise ValueError("Declare a bounded list of HTTP discovery targets")
+    experiments: list[dict[str, Any]] = []
+    for target in settings:
+        if not isinstance(target, dict) or target.keys() != {
+            "scenario",
+            "field",
+            "locator",
+            "original",
+            "values",
+            "oracle",
+        } | ({"spec"} if folder else set()):
+            raise ValueError(
+                "Declare one HTTP field, scenario, allowed values and oracle"
+            )
+        values = target["values"]
+        if (
+            not isinstance(values, list)
+            or not 1 <= len(values) <= MAX_PLANNED - len(experiments)
+            or any(type(value) is not int for value in values)
+            or len(set(values)) != len(values)
+        ):
+            raise ValueError("HTTP discovery values must be bounded, distinct integers")
+        oracle = target["oracle"]
+        if (
+            not isinstance(oracle, dict)
+            or oracle.keys() != {"step", "member", "function", "failure"}
+            or not isinstance(oracle["failure"], str)
+        ):
+            raise ValueError("HTTP discovery needs an exact oracle failure message")
+        declared_oracle = Oracle(**oracle)
+        probe = {key: target[key] for key in ("field", "locator", "original")}
+        for value in values:
+            Probe(**probe, changed=value)
+            selected = replace(
+                declared_oracle,
+                failure=declared_oracle.failure.replace("{changed}", str(value)),
+            )
+            experiments.append(
+                {
+                    **({"spec": target["spec"]} if folder else {}),
+                    "scenario": target["scenario"],
+                    "operator": HTTP_REPLACE,
+                    "probe": {**probe, "changed": value},
+                    "oracle": {**oracle, "failure": selected.failure},
+                }
+            )
+    return experiments
+
+
+def _discover(
+    settings: Any,
+    specs: tuple[str, ...],
+    steps: list[str],
+    files: dict[str, bytes],
+    *,
+    folder: bool,
+) -> tuple[list[tuple[str, dict[str, Any]]], list[dict[str, str]]]:
+    if not isinstance(settings, dict) or settings.keys() - {
+        "probe",
+        "playwright",
+        "http",
+    }:
+        raise ValueError(
+            "Discovery needs a [discovery] table with a fixture probe or HTTP targets"
+        )
+    probe = settings.get("probe")
+    helpers = settings.get("playwright", [])
+    if not isinstance(helpers, list) or len(helpers) > MAX_PLANNED:
+        raise ValueError("Discovery needs a bounded list of Playwright helpers")
+    by_spec: dict[str, dict[str, tuple[str, ...]]] = {}
+    for spec in specs:
+        try:
+            by_spec[spec] = gauge_steps(files[spec])
+        except UnsupportedTestware as error:
+            raise ValueError(f"{spec}: {error}") from error
+
+    def selected_spec(declaration: dict[str, Any]) -> str:
+        if not folder:
+            return specs[0]
+        member = declaration["spec"]
+        scenario = declaration["scenario"]
+        if (
+            not isinstance(member, str)
+            or not isinstance(scenario, str)
+            or scenario not in by_spec.get(member, {})
+        ):
+            raise ValueError(
+                "A discovered target must name a scenario in its selected spec"
+            )
+        return member
+
+    experiments = []
+    for declaration in _http_declarations(settings.get("http", []), folder=folder):
+        spec = selected_spec(declaration)
+        declaration.pop("spec", None)
+        experiments.append((spec, declaration))
+    skipped: list[dict[str, str]] = []
+    if probe is None:
+        if helpers or not experiments:
+            raise ValueError(
+                "Discovery needs a fixture probe for testware or at least one HTTP target"
+            )
+        return experiments, skipped
+
+    def collect(
+        spec: str,
+        scenario: str,
+        operator: Operator,
+        member: str,
+        scope: str,
+        sites: tuple[str, ...],
+        reason: str,
+    ) -> None:
+        if len(experiments) + len(skipped) + max(1, len(sites)) > MAX_PLANNED:
+            raise ValueError(
+                "Discovery exceeds the plan limit. Use a smaller spec or fewer helpers"
+            )
+        if not sites:
+            skipped.append(
+                {
+                    "scenario": scenario,
+                    "operator": operator,
+                    "member": member,
+                    "scope": scope,
+                    "reason": reason,
+                    **({"spec": spec} if folder else {}),
+                }
+            )
+        experiments.extend(
+            (
+                spec,
+                {
+                    "scenario": scenario,
+                    "operator": operator,
+                    "member": member,
+                    "scope": scope,
+                    "site": site,
+                    "probe": probe,
+                },
+            )
+            for site in sites
+        )
+
+    for spec, scenarios in by_spec.items():
+        for scenario, scenario_steps in scenarios.items():
+            unique = len(scenario_steps) == len(set(scenario_steps))
+            collect(
+                spec,
+                scenario,
+                Operator.GAUGE_REMOVE,
+                spec,
+                scenario,
+                scenario_steps[1:] if unique else (),
+                "The first step is reserved for setup"
+                if unique
+                else "The scenario has duplicate step text",
+            )
+
+    bindings: set[tuple[str, str, str, str]] = set()
+    for helper in helpers:
+        if not isinstance(helper, dict) or helper.keys() != {
+            "scenario",
+            "member",
+            "scope",
+        } | ({"spec"} if folder else set()):
+            raise ValueError(
+                "Declare a scenario, member and scope for each Playwright helper and its spec for folder discovery"
+            )
+        spec = selected_spec(helper)
+        scenarios = by_spec[spec]
+        scenario, member, scope = (
+            helper[key] for key in ("scenario", "member", "scope")
+        )
+        if (
+            not all(isinstance(value, str) for value in (scenario, member, scope))
+            or scenario not in scenarios
+            or member not in steps
+            or not scope.isidentifier()
+        ):
+            raise ValueError(
+                "A discovered Playwright helper must bind to a declared scenario and step source"
+            )
+        binding = (spec, scenario, member, scope)
+        if binding in bindings:
+            raise ValueError("Duplicate Playwright discovery binding")
+        bindings.add(binding)
+        sites: tuple[str, ...] = ()
+        reason = "No supported text assertion in the helper"
+        if len(scenarios[scenario]) != len(set(scenarios[scenario])):
+            reason = "The scenario has duplicate step text"
+        else:
+            try:
+                sites = playwright_assertions(files[member], scope)
+            except UnsupportedTestware as error:
+                reason = str(error)
+        collect(
+            spec, scenario, Operator.PLAYWRIGHT_INVERT, member, scope, sites, reason
+        )
+    return experiments, skipped
+
+
 def load_project(
-    root: Path, config: str, *, extensions: OperatorRegistry | None = None
+    root: Path,
+    config: str,
+    *,
+    extensions: OperatorRegistry | None = None,
+    discover: bool = False,
 ) -> Project:
     if extensions is None:
         extensions = OperatorRegistry()
@@ -241,20 +491,35 @@ def load_project(
         if data.keys() - {
             "schema_version",
             "spec",
+            "spec_dir",
             "steps",
             "application",
             "experiments",
+            "discovery",
             "limits",
             "thresholds",
         }:
             raise ValueError("Unknown campaign settings")
         if type(data["schema_version"]) is not int or data["schema_version"] != 1:
             raise ValueError("Unsupported campaign schema")
-        spec = data["spec"]
+        spec_dir: str | None = None
+        if "spec_dir" in data:
+            spec_dir = data["spec_dir"]
+            if not discover or "spec" in data or not isinstance(spec_dir, str):
+                raise ValueError(
+                    "Use either one spec or a spec_dir with discovery mode"
+                )
+            specs = spec_members(root, spec_dir)
+        else:
+            spec = data["spec"]
+            if re.fullmatch(SPEC_PATTERN, spec) is None:
+                raise ValueError(
+                    "Only one spec and explicitly listed Python step files are supported"
+                )
+            specs = (spec,)
         steps = data["steps"]
         if (
-            re.fullmatch(SPEC_PATTERN, spec) is None
-            or not isinstance(steps, list)
+            not isinstance(steps, list)
             or not 1 <= len(steps) <= 20
             or "step_impl/__init__.py" not in steps
             or any(re.fullmatch(STEP_PATTERN, member) is None for member in steps)
@@ -275,7 +540,7 @@ def load_project(
         ):
             raise ValueError("The fixture requires .html and .json resources")
         files = {config: source}
-        members = ("manifest.json", spec, *steps, html, api_source)
+        members = ("manifest.json", *specs, *steps, html, api_source)
         if (
             len({member.casefold() for member in (*members, config)})
             != len(members) + 1
@@ -299,14 +564,21 @@ def load_project(
             Family(family): Thresholds(**limits)
             for family, limits in data.get("thresholds", {}).items()
         }
-        experiments = data["experiments"]
-        if (
-            not isinstance(experiments, list)
-            or not 1 <= len(experiments) <= MAX_PLANNED
-        ):
-            raise ValueError(
-                "The campaign needs a bounded list of declared experiments"
+        discovery_skips = None
+        if discover:
+            candidates, discovery_skips = _discover(
+                data.get("discovery"), specs, steps, files, folder=spec_dir is not None
             )
+        else:
+            experiments = data["experiments"]
+            if (
+                not isinstance(experiments, list)
+                or not 1 <= len(experiments) <= MAX_PLANNED
+            ):
+                raise ValueError(
+                    "The campaign needs a bounded list of declared experiments"
+                )
+            candidates = [(specs[0], item) for item in experiments]
         fingerprint = canonical_id(
             {
                 "files": {
@@ -318,15 +590,33 @@ def load_project(
                 "schema": 1,
             }
         )
-        trials = tuple(
-            sorted(
-                (
-                    _trial(item, files, spec, api_source, fingerprint, extensions)
-                    for item in experiments
-                ),
-                key=lambda item: item.row.id,
+        planned = []
+        for spec, item in candidates:
+            trial_fingerprint = (
+                canonical_id([fingerprint, spec])
+                if spec_dir is not None
+                else fingerprint
             )
-        )
+            trial = _trial(item, files, spec, api_source, trial_fingerprint, extensions)
+            if discovery_skips is not None and trial.unsupported is not None:
+                discovery_skips.append(
+                    {
+                        **{
+                            key: item[key]
+                            for key in ("scenario", "operator", "member", "scope")
+                        },
+                        "reason": trial.unsupported,
+                        **({"spec": spec} if spec_dir is not None else {}),
+                    }
+                )
+            else:
+                planned.append(trial)
+        if discovery_skips is not None and not planned:
+            reasons = ", ".join(
+                dict.fromkeys(item["reason"] for item in discovery_skips)
+            )
+            raise ValueError(f"Discovery found no eligible mutations ({reasons})")
+        trials = tuple(sorted(planned, key=lambda item: item.row.id))
         if len({trial.row.id for trial in trials}) != len(trials):
             raise ValueError("Duplicate campaign experiment")
         if len({trial.intervention() for trial in trials}) != len(trials):
@@ -343,7 +633,7 @@ def load_project(
     return Project(
         root,
         config,
-        spec,
+        specs,
         tuple(steps),
         html,
         api_source,
@@ -353,4 +643,6 @@ def load_project(
         thresholds,
         fingerprint,
         trials,
+        tuple(discovery_skips) if discovery_skips is not None else None,
+        spec_dir,
     )

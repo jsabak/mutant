@@ -1,0 +1,7 @@
+schema_version = 1
+backend = "nicegui"
+
+[[discovery.labels]]
+element_id = 4
+original = "Available items: 7"
+values = ["Available items: 0", "Available items: 12"]

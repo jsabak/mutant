@@ -1,10 +1,15 @@
+import json
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 from typing import cast
 from unittest.mock import Mock, call, patch
 
 from examples.nicegui_demo.__main__ import assertion_matches, browser_evidence
+from examples.nicegui_demo.__main__ import main as demo_main
 from mutant.browser_boundary import MAX_BODY
+from mutant.cli import main
 from mutant.nicegui import (
     LabelMutation,
     NiceGUIAdapter,
@@ -12,6 +17,7 @@ from mutant.nicegui import (
     _candidate,
     _socket_connected,
 )
+from mutant.nicegui_plan import discover_labels
 from mutant.project import Oracle
 
 ORIGIN = "http://127.0.0.1:8000"
@@ -20,6 +26,110 @@ QUERY = "?EIO=4&transport=websocket&client_id=synthetic"
 MUTATION = LabelMutation(4, "Available items: 7", "Available items: 12")
 ORIGINAL = '42["update",{"4":{"tag":"div","text":"Available items: 7"}}]'
 CHANGED = '42["update",{"4":{"tag":"div","text":"Available items: 12"}}]'
+DEMO = Path(__file__).resolve().parents[1] / "examples/nicegui_demo"
+
+
+class NiceGUIDiscoveryTests(unittest.TestCase):
+    def test_cli_and_demo_share_the_same_offline_plan(self) -> None:
+        discovery = discover_labels(DEMO, "discovery.toml")
+        self.assertEqual(len(discovery.entries), 4)
+        self.assertEqual(
+            {
+                (row.scenario, discovery.mutations[row.id].replacement)
+                for row in discovery.entries
+            },
+            {
+                (scenario, value)
+                for scenario in ("Visibility oracle", "Value oracle")
+                for value in ("Available items: 0", "Available items: 12")
+            },
+        )
+        self.assertTrue(
+            all(mutation.element_id == 4 for mutation in discovery.mutations.values())
+        )
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            general, example = directory / "general.json", directory / "example.json"
+            self.assertEqual(
+                main(
+                    [
+                        "plan",
+                        "--discover",
+                        "--project",
+                        str(DEMO),
+                        "--config",
+                        "discovery.toml",
+                        "--output",
+                        str(general),
+                    ]
+                ),
+                0,
+            )
+            self.assertEqual(
+                demo_main(["plan", "--discover", "--output", str(example)]), 0
+            )
+            self.assertEqual(general.read_bytes(), example.read_bytes())
+            data = json.loads(example.read_bytes())
+            data["experiments"][0]["replacement"] = "Unlisted value"
+            example.write_bytes(json.dumps(data).encode())
+            with patch("examples.nicegui_demo.__main__.fixture") as fixture:
+                self.assertEqual(
+                    demo_main(
+                        [
+                            "run",
+                            "--app-python",
+                            "unused",
+                            "--plan-file",
+                            str(example),
+                            "--output-dir",
+                            str(directory / "run"),
+                        ]
+                    ),
+                    2,
+                )
+            fixture.assert_not_called()
+            self.assertFalse((directory / "run").exists())
+
+    def test_allowlist_requires_distinct_printable_labels_and_safe_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "nicegui_demo"
+            shutil.copytree(DEMO, copied)
+            config = copied / "discovery.toml"
+            original = config.read_text(encoding="utf-8")
+            self.assertEqual(
+                discover_labels(copied, config.name).plan,
+                discover_labels(DEMO, config.name).plan,
+            )
+            for before, after, reason in (
+                (
+                    '"Available items: 0", "Available items: 12"',
+                    '"repeat", "repeat"',
+                    "distinct texts",
+                ),
+                ('"Available items: 0", "Available items: 12"', "7", "distinct texts"),
+                (
+                    '"Available items: 0"',
+                    '"Available items: 7"',
+                    "distinct printable texts",
+                ),
+                (
+                    '"Available items: 0"',
+                    f'"{"x" * 512}"',
+                    "Invalid declared Gauge oracle",
+                ),
+                ("element_id = 4", "element_id = true", "numeric NiceGUI element"),
+                (
+                    "element_id = 4",
+                    'element_id = 4\nfield = "style"',
+                    "Declare a NiceGUI label",
+                ),
+            ):
+                with self.subTest(after=after):
+                    config.write_text(
+                        original.replace(before, after, 1), encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(ValueError, reason):
+                        discover_labels(copied, config.name)
 
 
 class PacketTests(unittest.TestCase):

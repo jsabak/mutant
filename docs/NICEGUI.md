@@ -44,7 +44,18 @@ observation = adapter.observe()
 
 The numeric `element_id` is the part after `ng-` on the rendered label's browser ID. Inspect it in a normal synthetic session and make sure it remains stable across equivalent pages. Use complete expected and replacement strings. The [demo declaration](../examples/nicegui_demo/mutation.toml) keeps both scenarios on the same mutation. Start the target with a distinct initial label value. Use the same synthetic dataset, target, trigger and context configuration in both controls and the variant. Pass `enabled=False` for controls and `True` for the variant. Keep the adapter attached through context teardown and collect `observe()` before the relevant assertion. The adapter returns screen evidence and the consumer's runner owns assertion attribution. [Example Gauge steps](../examples/nicegui_demo/step_impl/nicegui_steps.py)
 
-The general `mutant plan/run/replay --project` loader requires immutable HTML and JSON bytes, one Gauge spec, explicitly listed steps and its bounded Gauge grammar. NiceGUI applications, existing project layouts, Gauge concepts and complex tables cannot be brought into that loader by adding a mutation declaration. An existing Gauge project can install and call the adapter directly using its own runner and report. The runnable `examples.nicegui_demo` launcher demonstrates how to reuse MUTANT's native Gauge evidence, classification, JSON/HTML and replay with the synthetic fixture.
+The general HTTP runner requires immutable HTML and JSON bytes, a Gauge spec or discovery subtree, explicitly listed steps and its bounded Gauge grammar. The `examples.nicegui_demo` launcher runs the NiceGUI fixture and reuses MUTANT's native Gauge evidence, classification, JSON/HTML and replay. An existing Gauge project can install the adapter and call it from its own runner.
+
+## Discover allowlisted label updates
+
+The [discovery config](../examples/nicegui_demo/discovery.toml) declares permitted numeric element IDs, their original text and the complete replacement strings. Discovery expands each listed alternative across the demo's two Gauge scenarios and prints the `text` field, element ID and values in the plan. The demo launcher recomputes and compares the plan before starting the application or Gauge. Pass `--config` to the launcher if you use a discovery file with a different name.
+
+```powershell
+mutant plan --discover --project examples/nicegui_demo --config discovery.toml --output nicegui-discovered.json
+python -m examples.nicegui_demo run --plan-file nicegui-discovered.json --app-python $app --output-dir nicegui-discovered-run
+```
+
+For `replay`, supply the ID of the scenario and replacement you want to reproduce. The `plan --discover` command uses the fixed NiceGUI demo layout. The demo launcher executes that plan and leaves the fixture and Gauge source files unchanged.
 
 ## Read the evidence
 

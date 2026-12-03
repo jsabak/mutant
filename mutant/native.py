@@ -202,10 +202,10 @@ class NativeRunner:
             )
 
     def _invoke(
-        self, case: Path, args: list[str], deadline: float
+        self, case: Path, args: list[str], deadline: float, *, spec: str
     ) -> subprocess.CompletedProcess[bytes]:
         remaining = deadline - time.monotonic()
-        argv = [self.gauge, *args, "--machine-readable", self.project.spec]
+        argv = [self.gauge, *args, "--machine-readable", spec]
         if remaining <= 0:
             raise subprocess.TimeoutExpired(argv, 0)
         return run_bounded(
@@ -283,7 +283,7 @@ class NativeRunner:
         changed = trial.probe.replacement(original) if mutation_enabled else original
         members = {
             member: project.files[member]
-            for member in ("manifest.json", project.spec, *project.step_sources)
+            for member in ("manifest.json", trial.spec, *project.step_sources)
         }
         if edit is not None:
             members[edit.target.member] = apply(edit, members[edit.target.member])
@@ -298,7 +298,7 @@ class NativeRunner:
                 path.write_bytes(body)
             try:
                 validation = self._invoke(
-                    case, ["validate", "--hide-suggestion"], deadline
+                    case, ["validate", "--hide-suggestion"], deadline, spec=trial.spec
                 )
                 if validation.returncode:
                     if (
@@ -341,6 +341,7 @@ class NativeRunner:
                             selection.name,
                         ],
                         deadline,
+                        spec=trial.spec,
                     )
                 browser = _capture(case, BROWSER_FILE)
                 before = _capture(case, ENTERED_FILE)
@@ -354,7 +355,7 @@ class NativeRunner:
                         _capture(case, STEPS_FILE),
                         browser,
                         tuple(calls),
-                        spec=Path(project.spec),
+                        spec=Path(trial.spec),
                     ),
                     variant=variant,
                     mutation_enabled=mutation_enabled,
@@ -508,7 +509,7 @@ class NativeRunner:
                 "experiment_id": trial.row.id,
                 "side": "variant" if variant else "control",
                 "scenario": selection.name,
-                "spec": self.project.spec,
+                "spec": trial.spec,
                 "scenario_line": selection.line,
                 "target": self.project.api_path + "#/" + trial.probe.field,
                 "status": observed.detail,

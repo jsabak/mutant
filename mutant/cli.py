@@ -6,22 +6,22 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 
 from .campaign import Exit, exit_for, run_campaign
-from .project import Project, load_project
+from .nicegui_plan import discover_labels
+from .project import load_project
 from .report import REPORT_LIMIT, load_report, render_html
 from .workspace import checked_directory, read_member
 
 
-def _outside(project: Project, path: Path) -> Path:
+def _outside(root: Path, path: Path) -> Path:
     if ".." in path.parts:
         raise ValueError("Output paths must not contain traversal components")
     destination = checked_directory(path.parent) / path.name
-    if destination.is_relative_to(project.root) or project.root.is_relative_to(
-        destination
-    ):
+    if destination.is_relative_to(root) or root.is_relative_to(destination):
         raise ValueError("Write output in a separate path outside the original project")
     return destination
 
@@ -46,8 +46,13 @@ def _execution_flags(command: argparse.ArgumentParser) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mutant")
     command = parser.add_subparsers(dest="command", required=True)
-    plan = command.add_parser("plan", help="plan declared sites offline")
+    plan = command.add_parser("plan", help="plan declared or discovered sites offline")
     _project_flags(plan)
+    plan.add_argument(
+        "--discover",
+        action="store_true",
+        help="discover supported and allowlisted mutations",
+    )
     plan.add_argument("--output", required=True, type=Path)
     run = command.add_parser("run", help="run a verified, current plan")
     _execution_flags(run)
@@ -63,6 +68,9 @@ def main(argv: list[str] | None = None) -> int:
         "doctor", help="check the declared project and installed runners"
     )
     _project_flags(doctor)
+    doctor.add_argument(
+        "--discover", action="store_true", help="check a discovery configuration"
+    )
     doctor.add_argument("--browser-libs", type=Path)
     args = parser.parse_args(argv)
     try:
@@ -72,10 +80,38 @@ def main(argv: list[str] | None = None) -> int:
             _save(checked_directory(args.output.parent) / args.output.name, content)
             return Exit.PASS
 
-        project = load_project(args.project, args.config)
+        plan_bytes = None
+        discover = args.command in {"plan", "doctor"} and args.discover
+        if args.command in {"run", "replay"}:
+            plan_bytes = read_member(
+                args.plan_file.parent, args.plan_file.name, limit=REPORT_LIMIT
+            )
+            try:
+                document = json.loads(plan_bytes)
+            except RecursionError as error:
+                raise ValueError("Invalid plan JSON structure") from error
+            discover = isinstance(document, dict) and "discovery" in document
+            if discover and document.get("discovery") == {"backend": "nicegui"}:
+                raise ValueError(
+                    "Use python -m examples.nicegui_demo to run or replay a NiceGUI plan"
+                )
+        if args.command == "plan" and discover:
+            root = checked_directory(args.project)
+            raw = read_member(root, args.config)
+            if tomllib.loads(raw.decode("utf-8")).get("backend") == "nicegui":
+                payload = discover_labels(root, args.config).plan
+                _save(_outside(root, args.output), payload)
+                return Exit.PASS
+        project = load_project(args.project, args.config, discover=discover)
         if args.command == "plan":
-            _save(_outside(project, args.output), project.plan_bytes())
+            payload = project.plan_bytes()
+            if len(payload) > REPORT_LIMIT:
+                raise ValueError("The plan exceeds the supported size")
+            _save(_outside(project.root, args.output), payload)
             return Exit.PASS
+
+        if plan_bytes is not None and plan_bytes != project.plan_bytes():
+            raise ValueError("The plan is stale or does not match the declared inputs")
 
         from .native import NativeRunner
 
@@ -87,17 +123,12 @@ def main(argv: list[str] | None = None) -> int:
             print("The project, Gauge and Chromium match the planned toolchain.")
             return Exit.PASS
 
-        plan_bytes = read_member(
-            args.plan_file.parent, args.plan_file.name, limit=REPORT_LIMIT
-        )
-        if plan_bytes != project.plan_bytes():
-            raise ValueError("The plan is stale or does not match the declared inputs")
         planned = {trial.row.id: trial for trial in project.trials}
         if args.command == "replay":
             if args.mutant not in planned:
                 raise ValueError("The requested mutant is absent from the current plan")
             planned = {args.mutant: planned[args.mutant]}
-        output = _outside(project, args.output_dir)
+        output = _outside(project.root, args.output_dir)
         output.mkdir()
         try:
             native = NativeRunner(project, output, args.browser_libs)
