@@ -26,6 +26,8 @@ Version `0.2.0` includes one Socket.IO label update through the incoming Playwri
 
 The Foundation workflow runs the NiceGUI acceptance example from a clean wheel installation on Windows and Ubuntu. Release revisions require that matrix and the existing consumer and assurance checks to pass. [Foundation workflow](https://github.com/jsabak/mutant/actions/workflows/foundation.yml)
 
+[MUTANT v0.2.0](https://github.com/jsabak/mutant/releases/tag/v0.2.0) was published from `78455f6`. All six Foundation jobs passed on that commit, including the native consumer checks on Windows and Ubuntu. [Release verification](https://github.com/jsabak/mutant/actions/runs/46917525716)
+
 The [live checkout](research/classified_checkout.py) has separate [classification](evidence/M1-live.md) and [runner safety](evidence/M1-safety.md) records. The [M2 results](evidence/M2.md) cover the testware operators and cross-root reproduction. The [M3 results](evidence/M3.md) cover offline wheel installation, reproduction, reports, the independent mutation gate and release limits.
 
 The [Gauge download repair](evidence/gauge-download-618.md) was merged through [PR #7](https://github.com/jsabak/mutant/pull/7). The [consumer guide](docs/CONSUMER.md) uses the shared GetGauge lock for matched plugin and package upgrades. [Runner lock decision](docs/adr/ADR-0013-gauge-runner-lock.md)
