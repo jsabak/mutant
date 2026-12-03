@@ -1,10 +1,15 @@
+import json
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 from typing import cast
 from unittest.mock import Mock, call, patch
 
 from examples.nicegui_demo.__main__ import assertion_matches, browser_evidence
+from examples.nicegui_demo.__main__ import main as demo_main
 from mutant.browser_boundary import MAX_BODY
+from mutant.cli import main
 from mutant.nicegui import (
     LabelMutation,
     NiceGUIAdapter,
@@ -12,6 +17,7 @@ from mutant.nicegui import (
     _candidate,
     _socket_connected,
 )
+from mutant.nicegui_plan import discover_labels
 from mutant.project import Oracle
 
 ORIGIN = "http://127.0.0.1:8000"

@@ -60,11 +60,6 @@ from mutant.testware import gauge_selection
 from mutant.workspace import checked_directory, read_member
 
 SOURCE = Path(__file__).resolve().parent
-SPEC = "specs/availability.spec"
-STEPS = "step_impl/nicegui_steps.py"
-SCENARIOS = ("Visibility oracle", "Value oracle")
-ORACLE_STEP = "The availability label shows seven items"
-VERSIONS_USED = {**VERSIONS, "nicegui": "4.1.0"}
 LIMITS = Limits(seconds=120, experiment_seconds=45, max_mutants=2)
 FIXTURE_URL = re.compile(
     rb"Uvicorn running on (http://127\.0\.0\.1:[1-9][0-9]{0,4}) \("
@@ -73,18 +68,7 @@ DIGEST = re.compile(r"[a-f0-9]{64}")
 
 
 def files() -> dict[str, bytes]:
-    return {
-        member: read_member(SOURCE, member)
-        for member in (
-            "__main__.py",
-            "application.py",
-            "requirements.txt",
-            "manifest.json",
-            "mutation.toml",
-            SPEC,
-            STEPS,
-        )
-    }
+    return demo_sources(SOURCE, "mutation.toml")
 
 
 def snapshot() -> tuple[dict[str, bytes], LabelMutation, str, tuple[Entry, ...], bytes]:
@@ -280,12 +264,12 @@ class Demo:
         source: dict[str, bytes],
         output: Path,
         origin: str,
-        mutation: LabelMutation,
+        mutations: dict[str, LabelMutation],
     ):
         self.source = source
         self.output = output
         self.origin = loopback_origin(origin)
-        self.mutation = mutation
+        self.mutations = mutations
         self.evidence: list[dict[str, Any]] = []
         self.env = research_environment(dict(os.environ))
         self.env.update(
@@ -337,11 +321,8 @@ class Demo:
         baseline_hash: str | None = None,
     ) -> tuple[Run, dict[str, Any]]:
         enabled = side != "control"
-        label = (
-            replace(self.mutation, element_id=999)
-            if side == "no-match"
-            else self.mutation
-        )
+        mutation = self.mutations[row.id]
+        label = replace(mutation, element_id=999) if side == "no-match" else mutation
         line, steps = gauge_selection(self.source[SPEC], row.scenario)
         selection = Selection(row.scenario, line, steps)
         config = {
@@ -408,10 +389,7 @@ class Demo:
             ):
                 activation = Activation.NOT_ACTIVATED
 
-            failure = f"Expected Available items: 7, observed {label.replacement}"
-            oracle = Oracle(ORACLE_STEP, STEPS, "seven_items", failure).locate(
-                self.source[STEPS]
-            )
+            oracle = value_oracle(label.replacement).locate(self.source[STEPS])
 
             def at_oracle(step: str, message: str, stack: str) -> bool:
                 return (
@@ -516,29 +494,59 @@ class Demo:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("plan").add_argument("--output", type=Path, required=True)
+    planner = commands.add_parser("plan")
+    planner.add_argument("--output", type=Path, required=True)
+    planner.add_argument("--discover", action="store_true")
+    planner.add_argument("--config", default="discovery.toml")
     for name in ("run", "replay", "diagnostics"):
         command = commands.add_parser(name)
         command.add_argument("--app-python", type=Path, required=True)
         command.add_argument("--output-dir", type=Path, required=True)
         command.add_argument("--plan-file", type=Path, required=True)
+        command.add_argument("--config", default="discovery.toml")
         if name == "replay":
             command.add_argument("--mutant", required=True)
     args = parser.parse_args(argv)
     try:
-        source, mutation, fingerprint, planned, plan = snapshot()
+        incoming = None
+        discover = args.command == "plan" and args.discover
+        if args.command != "plan":
+            incoming = read_member(
+                args.plan_file.parent, args.plan_file.name, limit=REPORT_LIMIT
+            )
+            document = json.loads(incoming)
+            discover = isinstance(document, dict) and document.get("discovery") == {
+                "backend": "nicegui"
+            }
+        if discover:
+            if args.command == "diagnostics":
+                raise ValueError("Diagnostics use the declared single-label plan")
+            discovered = discover_labels(SOURCE, args.config)
+            source, fingerprint, planned, mutations, plan = (
+                discovered.source,
+                discovered.fingerprint,
+                discovered.entries,
+                discovered.mutations,
+                discovered.plan,
+            )
+            limits = DISCOVERY_LIMITS
+        else:
+            source, mutation, fingerprint, planned, plan = snapshot()
+            mutations = {row.id: mutation for row in planned}
+            limits = LIMITS
         destination = args.output if args.command == "plan" else args.output_dir
         output = checked_directory(destination.parent) / destination.name
-        if output.is_relative_to(SOURCE) or SOURCE.is_relative_to(output):
+        if (
+            ".." in destination.parts
+            or output.is_relative_to(SOURCE)
+            or SOURCE.is_relative_to(output)
+        ):
             raise ValueError("Use a separate output location outside the demo inputs")
         if args.command == "plan":
             with output.open("xb") as stream:
                 stream.write(plan)
             return Exit.PASS
-        if (
-            read_member(args.plan_file.parent, args.plan_file.name, limit=REPORT_LIMIT)
-            != plan
-        ):
+        if incoming != plan:
             raise ValueError("The plan is stale or does not match the demo inputs")
         if args.command == "replay":
             planned = tuple(entry for entry in planned if entry.id == args.mutant)
@@ -547,7 +555,7 @@ def main(argv: list[str] | None = None) -> int:
         output.mkdir()
         try:
             with fixture(source, args.app_python, output) as origin:
-                demo = Demo(source, output, origin, mutation)
+                demo = Demo(source, output, origin, mutations)
                 try:
                     if args.command == "diagnostics":
                         deadline = time.monotonic() + 30
@@ -575,7 +583,7 @@ def main(argv: list[str] | None = None) -> int:
                         fingerprint,
                         planned,
                         demo.execute,
-                        limits=LIMITS,
+                        limits=limits,
                         prepare=demo.prepare,
                     )
                 finally:
@@ -589,7 +597,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{report.data()['status']}. Report written to {output}")
             return exit_for(report, {})
         finally:
-            if files() != source:
+            current = demo_sources(SOURCE, args.config) if discover else files()
+            if current != source:
                 raise RuntimeError("The demo source changed during execution")
     except (
         OSError,
@@ -597,6 +606,7 @@ def main(argv: list[str] | None = None) -> int:
         RuntimeError,
         TypeError,
         KeyError,
+        RecursionError,
         subprocess.TimeoutExpired,
     ) as error:
         print(f"NiceGUI demo error: {error}", file=sys.stderr)
