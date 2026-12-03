@@ -56,6 +56,7 @@ python -m examples.nicegui_demo run --plan-file nicegui-discovered.json --app-py
 ```
 
 For `replay`, supply the ID of the scenario and replacement you want to reproduce. The `plan --discover` command uses the fixed NiceGUI demo layout. The demo launcher executes that plan and leaves the fixture and Gauge source files unchanged.
+The general `mutant plan/run/replay --project` loader requires immutable HTML and JSON bytes, one Gauge spec, explicitly listed steps and its bounded Gauge grammar. NiceGUI applications, existing project layouts, Gauge concepts and complex tables cannot be brought into that loader by adding a mutation declaration. An existing Gauge project can install and call the adapter directly using its own runner and report. The runnable `examples.nicegui_demo` launcher demonstrates how to reuse MUTANT's native Gauge evidence, classification, JSON/HTML and replay with the synthetic fixture.
 
 ## Read the evidence
 
