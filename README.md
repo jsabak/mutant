@@ -18,7 +18,7 @@ Build and run the [local package and inventory example](docs/CONSUMER.md). For d
 
 Use the optional browser adapter to measure whether a Gauge scenario detects a changed NiceGUI label. [NiceGUI guide](docs/NICEGUI.md)
 
-If you installed an archive, use the matching GitHub source checkout for the [consumer walkthrough and examples](https://github.com/jsabak/mutant/tree/v0.2.0).
+If you installed an archive, use the matching GitHub source checkout for the [consumer walkthrough and examples](https://github.com/jsabak/mutant/tree/v0.3.0).
 
 The M1 [behavior classifier](mutant/classifier.py) accepts normalized evidence and returns a disposition and a reason. Run its contract tests with `python -m unittest discover -s tests -v`. The [M1 evidence report](evidence/M1-classifier.md) shows the decisions for the recorded checkout cases.
 

@@ -59,7 +59,7 @@ For `replay`, supply the ID of the scenario and replacement you want to reproduc
 
 ## Read the evidence
 
-`report.json` and `report.html` summarize each planned scenario. The companion `evidence.jsonl` gives each control and variant's routing status, forwarded and upstream SHA-256 digests, confirmed display text, Gauge outcome and attributed assertion location. `SURVIVED` requires verified display of 12 and a complete Gauge pass. `DETECTED` requires verified display of 12 and the expected value failure at the declared Gauge source assertion. Both verdicts require two complete controls showing 7. A complete report can include inconclusive entries. Run the acceptance checker to enforce the example's expected results.
+`report.json` and `report.html` summarize each planned scenario. The companion `evidence.jsonl` gives each control and variant's routing status, forwarded and upstream SHA-256 digests, confirmed display text, Gauge outcome and attributed assertion location. Both `SURVIVED` and `DETECTED` require the display of the planned replacement text and two complete controls showing the original text. `SURVIVED` requires a complete Gauge pass. `DETECTED` requires the expected value failure at the declared Gauge source assertion. A complete report can include inconclusive entries. Run the acceptance checker to enforce the example's expected results.
 
 | Transport evidence | Meaning |
 |---|---|
