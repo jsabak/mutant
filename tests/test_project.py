@@ -24,6 +24,58 @@ INVENTORY = Path(__file__).resolve().parents[1] / "examples/inventory"
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_cli_discovers_executable_gauge_lines_in_tagged_spec(self) -> None:
+        steps = (
+            "Prepare the catalog",
+            r'Set region "Łódź, Polska" and filter "50% \"sale\""',
+            'Record "https://example.test/catalog?sort=price&limit=10#results"',
+        )
+        source = (
+            "# Catalog\r\nTags: smoke, catalog\r\n\r\n"
+            "Verify catalog filtering.\r\n\r\n"
+            "## Results\r\nTags: sorting,\r\n regression\r\n\r\n"
+            "Check the region and result address.\r\n\r\n"
+            + "".join(f"* {step}\r\n" for step in steps)
+        ).encode()
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            member = "specs/inventory.spec"
+            (copied / member).write_bytes(source)
+            config = copied / "discovery.toml"
+            config.write_text(
+                config.read_text(encoding="utf-8").split("playwright = [", 1)[0],
+                encoding="utf-8",
+            )
+            output = Path(work) / "plan.json"
+            self.assertEqual(
+                main(
+                    [
+                        "plan",
+                        "--discover",
+                        "--project",
+                        str(copied),
+                        "--config",
+                        config.name,
+                        "--output",
+                        str(output),
+                    ]
+                ),
+                Exit.PASS,
+            )
+            rows = json.loads(output.read_bytes())["experiments"]
+            self.assertEqual(
+                [(row["member"], row["line"], row["scope"]) for row in rows],
+                [(member, 13, "Results"), (member, 14, "Results")],
+            )
+            project = load_project(copied, config.name, discover=True)
+            for trial, step in zip(project.trials, steps[1:], strict=True):
+                edit = trial.edit
+                assert edit is not None
+                self.assertEqual(edit.target.site, step)
+                self.assertEqual(edit.start, source.index(f"* {step}".encode()))
+            self.assertTrue(project.originals_intact())
+
     def test_folder_plan_qualifies_trials_by_spec_and_is_root_independent(self) -> None:
         project = load_project(INVENTORY, "folder-discovery.toml", discover=True)
         self.assertEqual(

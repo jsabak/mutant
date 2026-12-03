@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -17,6 +16,7 @@ from .browser_boundary import (
     validate_metadata,
 )
 from .probe import Probe, fixture_path, loopback_origin, strict_object
+from .testware import gauge_step_signature
 from .workspace import read_member
 
 CASE_FILE = "mutant-case.json"
@@ -123,7 +123,7 @@ def record_gauge_step(scenario: str, step: str, failed: bool, message: str) -> N
     root = Path.cwd()
     settings = strict_object(read_member(root, CASE_FILE))
     allowed = {root / name for name in settings["step_sources"]}
-    bindings = registry.get_infos_for(re.sub(r'"[^"]+"', "{}", step))
+    bindings = registry.get_infos_for(gauge_step_signature(step))
     if not bindings or len(bindings) != 1:
         raise RuntimeError("The reported Gauge step has no unique binding")
     (binding,) = bindings

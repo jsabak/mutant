@@ -56,8 +56,59 @@ def _hash(body: bytes) -> str:
 
 
 _TITLE = r"[\w](?:[\w .-]*[\w.-])?"
-_STEP = r'(?:[\w .!?(),:\x27-]|"[\w .,!?:-]+")+'
-_ARGUMENT = re.compile(r'"([\w .,!?:-]+)"')
+_STEP_TEXT = re.compile(r"[\w .!?(),:\x27-]+")
+_STATIC_ARGUMENT = re.compile(r'"((?:[^"\\\r\n]|\\[^\r\n])*)"')
+_GAUGE_REPLACEMENT = re.compile(r"[\w .,!?:-]+")
+_GAUGE_ESCAPE = re.compile(r"\\(.)")
+_ESCAPED_TEXT = {"n": "\n", "t": "\t"}
+_TAGS = re.compile(r"tags ?:", re.IGNORECASE)
+_NON_PROSE = re.compile(r'[#*|]|"""|```|~~~|table\s*:|(?:-+|=+|_+)\Z', re.IGNORECASE)
+_EXTRA_LINE_SEPARATORS = "\x85\u2028\u2029"
+_GAUGE_LINE_LIMIT = 64 * 1024
+
+
+def _gauge_arguments(step: str) -> list[re.Match[str]]:
+    if not step or step != step.strip() or not (step[0].isalnum() or step[0] == '"'):
+        raise UnsupportedTestware("Unsupported Gauge step syntax")
+    arguments = []
+    index = 0
+    while index < len(step):
+        if step[index] == '"':
+            literal = _STATIC_ARGUMENT.match(step, index)
+            if literal is None:
+                raise UnsupportedTestware("Unterminated Gauge static argument")
+            arguments.append(literal)
+            index = literal.end()
+        else:
+            text = _STEP_TEXT.match(step, index)
+            if text is None:
+                raise UnsupportedTestware("Unsupported Gauge step syntax")
+            index = text.end()
+    return arguments
+
+
+def gauge_argument(step: str) -> tuple[int, int, str]:
+    """Return the content span and Gauge value of an unambiguous single argument."""
+    arguments = _gauge_arguments(step)
+    if len(arguments) != 1:
+        raise UnsupportedTestware("Gauge replacement requires one literal argument")
+    (argument,) = arguments
+    value = _GAUGE_ESCAPE.sub(
+        lambda match: _ESCAPED_TEXT.get(match[1], match[1]), argument[1]
+    )
+    return argument.start(1), argument.end(1), value
+
+
+def gauge_step_signature(step: str) -> str:
+    """Map the raw Gauge hook text to the Python registry's static placeholders."""
+    return _STATIC_ARGUMENT.sub("{}", step)
+
+
+def _check_gauge_line_size(size: int, terminated: bool, line: int) -> None:
+    # Gauge's scanner needs space for a newline or the end-of-input check.
+    maximum = _GAUGE_LINE_LIMIT if terminated else _GAUGE_LINE_LIMIT - 1
+    if size > maximum:
+        raise UnsupportedTestware(f"Gauge line {line} exceeds the 64 KiB scanner limit")
 
 
 def _gauge_scenarios(
@@ -66,11 +117,19 @@ def _gauge_scenarios(
     scenarios: dict[str, tuple[int, list[tuple[int, int, str, str]]]] = {}
     steps: list[tuple[int, int, str, str]] = []
     title = False
+    tagged = False
+    continued = False
     offset = 0
-    for line, raw in enumerate(source.splitlines(keepends=True), 1):
+    lines = source.split("\n")
+    for line, raw in enumerate(lines, 1):
+        if line < len(lines):
+            raw += "\n"
+        size = len(raw.encode())
+        _check_gauge_line_size(size, raw.endswith("\n"), line)
         body = raw.rstrip("\r\n")
-        if not body:
-            pass
+        text = body.strip()
+        if not text:
+            continued = False
         elif not title and re.fullmatch(rf"# {_TITLE}", body):
             title = True
         elif title and re.fullmatch(rf"## {_TITLE}", body):
@@ -79,14 +138,33 @@ def _gauge_scenarios(
                 raise UnsupportedTestware("Duplicate or empty Gauge scenario")
             steps = []
             scenarios[name] = (line, steps)
-        elif scenarios and re.fullmatch(rf"\* {_STEP}", body):
+            tagged = continued = False
+        elif scenarios and body.startswith("* "):
+            if continued:
+                # Deleting this step could make the next line part of the tag list.
+                raise UnsupportedTestware(
+                    f"Unfinished Gauge tag list before step on line {line}"
+                )
             step = body[2:]
-            if step != step.strip() or not step[0].isalnum():
-                raise UnsupportedTestware("Unsupported Gauge step syntax")
+            try:
+                _gauge_arguments(step)
+            except UnsupportedTestware as error:
+                raise UnsupportedTestware(f"{error} on line {line}") from error
             steps.append((line, offset, raw, step))
+        elif title and _TAGS.match(text):
+            if tagged:
+                raise UnsupportedTestware(f"Duplicate Gauge tags on line {line}")
+            tagged = True
+            continued = text.endswith(",")
+        elif title and not _NON_PROSE.match(text):
+            if continued and body[0] not in " \t":
+                raise UnsupportedTestware(
+                    f"Indent the Gauge tag continuation on line {line}"
+                )
+            continued = continued and text.endswith(",")
         else:
-            raise UnsupportedTestware("Unsupported Gauge spec syntax")
-        offset += len(raw.encode())
+            raise UnsupportedTestware(f"Unsupported Gauge spec syntax on line {line}")
+        offset += size
 
     if not scenarios or not steps:
         raise UnsupportedTestware("Missing or empty Gauge scenario")
@@ -94,7 +172,7 @@ def _gauge_scenarios(
 
 
 def gauge_selection(source: bytes, scenario: str) -> tuple[int, tuple[str, ...]]:
-    scenarios = _gauge_scenarios(_decode(source))
+    scenarios = _gauge_scenarios(_decode(source, gauge=True))
     if scenario not in scenarios:
         raise UnsupportedTestware("The selected Gauge scenario is missing")
     heading, steps = scenarios[scenario]
@@ -104,7 +182,9 @@ def gauge_selection(source: bytes, scenario: str) -> tuple[int, tuple[str, ...]]
 def gauge_steps(source: bytes) -> dict[str, tuple[str, ...]]:
     return {
         scenario: tuple(step[3] for step in steps)
-        for scenario, (_, steps) in _gauge_scenarios(_decode(source)).items()
+        for scenario, (_, steps) in _gauge_scenarios(
+            _decode(source, gauge=True)
+        ).items()
     }
 
 
@@ -121,18 +201,29 @@ def _gauge_edit(source: str, target: Target) -> tuple[int, int, int, bytes, int]
         if len(steps) == 1:
             raise UnsupportedTestware("Gauge deletion would leave an empty scenario")
         return line, offset, offset + len(raw.encode()), b"", heading
-    arguments = list(_ARGUMENT.finditer(step))
+    first, last, original = gauge_argument(step)
     replacement = target.replacement
     if (
-        len(arguments) != 1
-        or replacement is None
-        or _ARGUMENT.fullmatch(f'"{replacement}"') is None
-        or replacement == arguments[0][1]
+        replacement is None
+        or _GAUGE_REPLACEMENT.fullmatch(replacement) is None
+        or replacement == original
     ):
         raise UnsupportedTestware("Gauge replacement requires one changed literal")
-    argument = arguments[0]
-    start = offset + len(("* " + step[: argument.start(1)]).encode())
-    return line, start, start + len(argument[1].encode()), replacement.encode(), heading
+    start = offset + 2 + len(step[:first].encode())
+    original_size = len(step[first:last].encode())
+    replacement_bytes = replacement.encode()
+    _check_gauge_line_size(
+        len(raw.encode()) - original_size + len(replacement_bytes),
+        raw.endswith("\n"),
+        line,
+    )
+    return (
+        line,
+        start,
+        start + original_size,
+        replacement_bytes,
+        heading,
+    )
 
 
 def _python_body(module: ast.Module, scope: str) -> list[ast.stmt]:
@@ -286,7 +377,7 @@ def _python_edit(source: str, target: Target) -> tuple[int, int, int, bytes, Non
     return line, start, end, _INVERSE[method.attr].encode(), None
 
 
-def _decode(source: bytes) -> str:
+def _decode(source: bytes, *, gauge: bool = False) -> str:
     if len(source) > SOURCE_LIMIT:
         raise UnsupportedTestware("Testware source exceeds the size limit")
     try:
@@ -294,7 +385,8 @@ def _decode(source: bytes) -> str:
     except UnicodeError as error:
         raise UnsupportedTestware("Testware source must be UTF-8") from error
     if "\r" in decoded.replace("\r\n", "") or any(
-        (ord(char) < 32 and char not in "\t\r\n") or char in "\x85\u2028\u2029"
+        (ord(char) < 32 and char not in "\t\r\n")
+        or (not gauge and char in _EXTRA_LINE_SEPARATORS)
         for char in decoded
     ):
         raise UnsupportedTestware("Unsupported source line separators or control bytes")
@@ -313,7 +405,7 @@ def plan(target: Target, source: bytes) -> Plan:
     ):
         raise UnsupportedTestware("Invalid source type, size or replacement")
     try:
-        decoded = _decode(source)
+        decoded = _decode(source, gauge=gauge)
         if (
             not gauge
             and tokenize.detect_encoding(io.BytesIO(source).readline)[0] != "utf-8"
@@ -323,6 +415,8 @@ def plan(target: Target, source: bytes) -> Plan:
             _gauge_edit(decoded, target) if gauge else _python_edit(decoded, target)
         )
         changed = source[:start] + replacement + source[end:]
+        if gauge and len(changed) > SOURCE_LIMIT:
+            raise UnsupportedTestware("Gauge variant exceeds the source size limit")
         if not gauge:
             compile(changed.decode("utf-8"), target.member, "exec", dont_inherit=True)
     except (UnicodeError, SyntaxError, RecursionError) as error:

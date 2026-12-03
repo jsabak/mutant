@@ -41,6 +41,10 @@ mutant run --project examples/inventory --config discovery.toml --plan-file disc
 
 Discovery parses the selected Gauge spec offline and proposes removing one step at a time after the first step of each scenario. Keep any setup required by the scenario in that first step. For each helper listed under `discovery.playwright`, discovery locates unambiguous, supported `to_have_text` and `not_to_have_text` calls in the named function and proposes one inversion per call. The `run_playwright_helper` hook supplies reachability evidence during execution. The probe corroborates the unchanged browser observation during both controls and the testware variant.
 
+Specs can contain plain description paragraphs and comma-separated `Tags:` at the specification and scenario levels. Indent continuation lines after a trailing comma, and complete the list before an executable step. MUTANT preserves this text and the original LF or CRLF endings in each variant. [Gauge specification syntax](https://docs.gauge.org/writing-specifications#tags)
+
+Steps can contain several double-quoted static arguments, including empty values, Unicode, and URLs as text. Gauge reads `\"` and `\\` as a quote and a backslash, and `\n` and `\t` as a newline and a tab. Other backslash escapes quote the following character. For `gauge.arg.replace`, select a step containing exactly one argument and supply a changed, nonempty value using letters, digits, underscores, spaces, or `.,!?:-`. The mutation changes only the bytes inside the selected quotes.
+
 The plan lists source locations and reasons for skipped scenarios and helpers. An empty set of eligible mutations is an input error. The campaign budget still limits execution. Use the same `--config` for `run` and `replay`, which verify the plan before executing it. To check the toolchain first, run `mutant doctor --discover --project examples/inventory --config discovery.toml`.
 
 ## Discover HTTP response mutations

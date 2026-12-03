@@ -15,6 +15,8 @@ The [development setup](../../research/README.md) pins CPython 3.12.4, Ruff and 
 
 The development lock lists wheel hashes for Windows and Linux x64. Native research runs cover Windows and Ubuntu under WSL2. Product portability still requires clean consumer installation and execution from the package on each declared platform.
 
+The Gauge adapter preserves LF and CRLF byte positions and uses the pinned Gauge scanner's limits. Its static argument lexer mirrors Gauge's delimiters and escape semantics, and supplies the same placeholder boundaries to the runtime binding attestation. Tag lists must finish before an executable step so a deletion cannot change the tags visible to Gauge hooks.
+
 ## Evidence and follow-up
 
 [M0 findings and limits](../research/M0_FINDINGS.md).

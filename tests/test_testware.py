@@ -10,7 +10,9 @@ from mutant.testware import (
     Target,
     UnsupportedTestware,
     apply,
+    gauge_argument,
     gauge_selection,
+    gauge_step_signature,
     plan,
 )
 
@@ -33,9 +35,171 @@ ARGUMENT = Target(
 )
 ACTION = Target(Operator.PLAYWRIGHT_REMOVE, "step_impl/checkout.py", "run", "#status")
 ASSERTION = Target(Operator.PLAYWRIGHT_INVERT, ACTION.member, "run", "#prix-é")
+CATALOG_SCENARIO = "Results are sorted by price"
+CATALOG_STEPS = (
+    "Prepare the catalog",
+    'Set region "Łódź, Polska" and filter "50% rabatu"',
+    'Open path "/catalog?sort=price&limit=10#results"',
+    'Address is "https://example.test/catalog?sort=price&limit=10#results"',
+    r'Check "quoted \"ö\" and \\ slash\t\n\q <file:name> {static} | 😀"',
+    'Compare "" and "  "',
+    '"Leading argument" is recognized',
+)
 
 
 class TestwarePlanTests(unittest.TestCase):
+    def test_gauge_metadata_and_static_arguments_preserve_utf8_bytes(self) -> None:
+        head = (
+            "# Cátalog\nTags: smoke,\n  catalog, quality\n\n"
+            "The specification covers catalog filters.\n\n"
+            f"## {CATALOG_SCENARIO}\n  TaGs : sorting,\n\tregression\n\n"
+            "This scenario compares the region and result address.\n\n"
+        )
+        text = (
+            head
+            + "".join(f"* {step}\n" for step in CATALOG_STEPS[:3])
+            + "A description between two executable steps.\n"
+            + "".join(f"* {step}\n" for step in CATALOG_STEPS[3:])
+        )
+        for ending in ("\n", "\r\n"):
+            with self.subTest(ending=repr(ending)):
+                source = text.replace("\n", ending).encode()
+                self.assertEqual(
+                    gauge_selection(source, CATALOG_SCENARIO), (7, CATALOG_STEPS)
+                )
+                remove = Target(
+                    Operator.GAUGE_REMOVE,
+                    "specs/catalog.spec",
+                    CATALOG_SCENARIO,
+                    CATALOG_STEPS[1],
+                )
+                removed = plan(remove, source)
+                step_bytes = f"* {CATALOG_STEPS[1]}{ending}".encode()
+                self.assertEqual((removed.line, removed.scenario_line), (14, 7))
+                self.assertEqual(removed.start, source.index(step_bytes))
+                self.assertEqual(removed.end, removed.start + len(step_bytes))
+                self.assertEqual(
+                    apply(removed, source), source.replace(step_bytes, b"", 1)
+                )
+
+                change = replace(
+                    remove,
+                    operator=Operator.GAUGE_ARGUMENT,
+                    site=CATALOG_STEPS[4],
+                    replacement="Łódź, Polska",
+                )
+                changed = plan(change, source)
+                old_value = CATALOG_STEPS[4][7:-1].encode()
+                self.assertEqual((changed.line, changed.scenario_line), (18, 7))
+                self.assertEqual(
+                    (changed.start, changed.end),
+                    (
+                        source.index(old_value),
+                        source.index(old_value) + len(old_value),
+                    ),
+                )
+                self.assertEqual(
+                    apply(changed, source),
+                    source.replace(old_value, "Łódź, Polska".encode(), 1),
+                )
+                with self.assertRaises(UnsupportedTestware):
+                    plan(replace(change, site=CATALOG_STEPS[1]), source)
+
+    def test_gauge_empty_argument_and_escape_equivalence(self) -> None:
+        for literal, replacement in (("", "Filled"), (r"\q", "Different")):
+            source = SPEC.replace(b'"90"', f'"{literal}"'.encode())
+            target = replace(
+                ARGUMENT, site=f'Total is "{literal}"', replacement=replacement
+            )
+            edit = plan(target, source)
+            self.assertEqual(edit.original, literal.encode())
+            self.assertEqual(
+                apply(edit, source),
+                source[: edit.start] + replacement.encode() + source[edit.end :],
+            )
+        with self.assertRaises(UnsupportedTestware):
+            plan(replace(ARGUMENT, site=r'Total is "\q"', replacement="q"), source)
+
+    def test_gauge_rejects_unterminated_arguments_with_source_line(self) -> None:
+        for bad in (b'Total is "90', b'Total is "90\\"', b'Total is "90\\'):
+            with (
+                self.subTest(bad=bad),
+                self.assertRaisesRegex(
+                    UnsupportedTestware, r"Unterminated Gauge static argument.*line 8"
+                ),
+            ):
+                gauge_selection(
+                    SPEC.removesuffix(b'Total is "90"\r\n') + bad + b"\r\n", "Selected"
+                )
+
+    def test_gauge_argument_values_and_hook_signatures_follow_native_escaping(
+        self,
+    ) -> None:
+        spelling = r'"\"quoted\" \\ \t\n\r\q\u0041"'
+        value = '"quoted" \\ \t\nrqu0041'
+        first, last, actual = gauge_argument(f"Read {spelling}")
+        self.assertEqual((first, last, actual), (6, 4 + len(spelling), value))
+        self.assertEqual(gauge_step_signature(f'""{spelling} is read'), "{}{} is read")
+        unicode_step = 'Total is "a\x85b\u2028c\u2029d"'
+        prefix = SPEC.removesuffix(b'Total is "90"\r\n')
+        source = prefix + unicode_step.encode()
+        edit = plan(replace(ARGUMENT, site=unicode_step), source)
+        self.assertEqual(
+            (edit.line, edit.original), (8, "a\x85b\u2028c\u2029d".encode())
+        )
+        self.assertEqual(apply(edit, source), prefix + b'Total is "100"')
+
+    def test_gauge_cannot_delete_a_step_that_ends_pending_tag_continuation(
+        self,
+    ) -> None:
+        unsafe = b"# Catalog\n## Selected\n* Prepare\nTags: smoke,\n* Candidate\n  additional\n* Verify\n"
+        target = replace(REMOVE, site="Candidate")
+        with self.assertRaisesRegex(
+            UnsupportedTestware, "Unfinished Gauge tag list.*line 5"
+        ):
+            plan(target, unsafe)
+        safe = unsafe.replace(b"  additional\n", b"").replace(
+            b"Tags: smoke,\n", b"Tags: smoke,\n  additional\n"
+        )
+        self.assertEqual(
+            apply(plan(target, safe), safe), safe.replace(b"* Candidate\n", b"")
+        )
+        for separator, diagnostic in (
+            (b"additional", "Indent the Gauge tag continuation"),
+            (b"Tags: additional", "Duplicate Gauge tags"),
+        ):
+            with (
+                self.subTest(separator=separator),
+                self.assertRaisesRegex(UnsupportedTestware, diagnostic),
+            ):
+                plan(target, safe.replace(b"  additional", separator))
+
+    def test_gauge_enforces_native_line_byte_limit_for_originals_and_variants(
+        self,
+    ) -> None:
+        head = b"# Catalog\n## Selected\n"
+        for ending in (b"\n", b"\r\n", b""):
+            with self.subTest(ending=ending):
+                # The scanner accepts 65,536 bytes including LF, or 65,535 at EOF.
+                allowed = 65536 if ending else 65535
+                pad_size = allowed - len(b'* Value ""') - len(ending)
+                literal = "ż" * (pad_size // 2) + "a" * (pad_size % 2)
+                body = f'* Value "{literal}"'.encode()
+                self.assertEqual(
+                    gauge_selection(head + body + ending, "Selected"),
+                    (2, (f'Value "{literal}"',)),
+                )
+                with self.assertRaisesRegex(
+                    UnsupportedTestware, "Gauge line 3 exceeds"
+                ):
+                    gauge_selection(head + body + b"x" + ending, "Selected")
+
+        long_step_prefix = "A" * (65536 - len(b'*  "7"\n'))
+        step = f'{long_step_prefix} "7"'
+        source = head + f"* {step}\n".encode()
+        with self.assertRaisesRegex(UnsupportedTestware, "Gauge line 3 exceeds"):
+            plan(replace(ARGUMENT, site=step, replacement="123"), source)
+
     def test_gauge_selection_reports_exact_heading_and_steps(self) -> None:
         self.assertEqual(
             gauge_selection(SPEC, "Selected"), (6, ("Open checkout", 'Total is "90"'))
@@ -120,6 +284,14 @@ class TestwarePlanTests(unittest.TestCase):
             SPEC.replace(b"* Open checkout", b"* Open checkout\r\n* Open checkout"),
             SPEC.replace(b"* Open checkout", b"* <Dynamic>"),
             SPEC.replace(b"* Open checkout", b"* Open checkout\r\n  | table |"),
+            SPEC.replace(
+                b"* Open checkout", b'* Open checkout\r\n  """\r\nvalue\r\n  """'
+            ),
+            SPEC.replace(b"* Open checkout", b"* Open checkout\r\n  Table: input.csv"),
+            SPEC.replace(b"* Open checkout", b"* Open checkout\r\n___"),
+            SPEC.replace(
+                b"* Open checkout", b"Alternate heading\r\n---\r\n* Open checkout"
+            ),
             SPEC.replace(b"## Other", b"* Setup\r\n## Other"),
             SPEC.replace(b"Selected", b"Another"),
             SPEC.removesuffix(b'* Total is "90"\r\n'),
