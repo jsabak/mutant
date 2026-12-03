@@ -20,6 +20,8 @@ Behavior discovery expands allowlisted HTTP integer replacements and NiceGUI lab
 
 `plan --discover` supports one bounded Gauge spec subtree per campaign. The multi-spec inventory example covers file-qualified Gauge, Playwright and HTTP trials. [Decision](docs/adr/ADR-0017-spec-folder-discovery.md) · [Verification](evidence/spec-folder-discovery.md)
 
+The Gauge parser accepts spec and scenario tags, plain descriptions, and Gauge static argument syntax in discovery, execution and replay. Declared replacement still requires exactly one argument with an allowed replacement value. [Consumer guide](docs/CONSUMER.md#discover-testware-mutations) · [Verification](evidence/gauge-static-syntax.md)
+
 ### Optional NiceGUI adapter, 2026-12-02
 
 Version `0.2.0` includes one Socket.IO label update through the incoming Playwright boundary. The Gauge fixture verified two controls per scenario, `SURVIVED` for visibility, `DETECTED` for the value assertion, separate miss and transport diagnostics, and replay. The existing HTTP example passed. The adapter attaches to a synchronous consumer context. The general CLI uses its static HTML and HTTP JSON fixture contract. [Decision](docs/adr/ADR-0014-nicegui-label-updates.md) · [Consumer guide](docs/NICEGUI.md) · [Development verification](evidence/nicegui.md)

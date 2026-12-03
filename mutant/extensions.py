@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .probe import HTTP_REPLACE
-from .testware import Operator, Target, UnsupportedTestware
+from .testware import Operator, Target, UnsupportedTestware, gauge_argument
 
 
 @dataclass(frozen=True)
@@ -48,10 +48,7 @@ class OperatorRegistry:
         implementation = self._operators.get(operator)
         if implementation is None:
             raise ValueError("Unknown operator")
-        literals = re.findall(r'"([^"\r\n]+)"', step)
-        if len(literals) != 1:
-            raise UnsupportedTestware("The extension requires one literal argument")
-        (original,) = literals
+        _, _, original = gauge_argument(step)
         proposed = implementation.replace(original)
         if not isinstance(proposed, str) or not 1 <= len(proposed) <= 120:
             raise UnsupportedTestware("The extension returned an invalid alternative")
