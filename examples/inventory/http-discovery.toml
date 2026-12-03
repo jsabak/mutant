@@ -1,0 +1,24 @@
+schema_version = 1
+spec = "specs/inventory.spec"
+steps = ["step_impl/__init__.py", "step_impl/inventory.py", "step_impl/stock_helper.py"]
+
+[application]
+html = "application/index.html"
+response = "application/inventory.json"
+path = "/api/inventory"
+
+[[discovery.http]]
+scenario = "Stock count"
+field = "stock"
+locator = "#stock"
+original = 7
+values = [0, 12]
+oracle = { step = 'Stock count is "7"', member = "step_impl/inventory.py", function = "stock_count", failure = "Expected stock 7, observed {changed}" }
+
+[[discovery.http]]
+scenario = "Stock status"
+field = "stock"
+locator = "#stock"
+original = 7
+values = [12]
+oracle = { step = 'Stock status is "ready"', member = "step_impl/inventory.py", function = "stock_status", failure = "Expected status ready, observed unavailable" }

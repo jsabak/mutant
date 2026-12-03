@@ -1,6 +1,7 @@
 """Negative cases for fixed local checkout input and HTTP controls."""
 
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,12 +19,85 @@ from mutant.workspace import (
     is_reparse,
     read_member,
     relative_member,
+    spec_members,
 )
 
 REPARSE_POINT_ATTRIBUTE = 0x0400
 
 
 class ProjectFilesTests(unittest.TestCase):
+    def test_spec_tree_rejects_empty_unsafe_and_unbounded_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            directory = root / "specs"
+            directory.mkdir()
+            with self.assertRaisesRegex(ValueError, "contains no .spec"):
+                spec_members(root, "specs")
+            for name in ("--flag", "mutant-case.json", "mutant-app.html"):
+                with (
+                    self.subTest(name=name),
+                    self.assertRaisesRegex(ValueError, "Select the specs directory"),
+                ):
+                    spec_members(root, name)
+            (directory / "readme.txt").write_text("Fixture", encoding="utf-8")
+            (directory / "stock.spec").write_text("Fixture", encoding="utf-8")
+            (directory / "extra.spec").write_text("Fixture", encoding="utf-8")
+            with (
+                patch("mutant.workspace.MAX_SPEC_TREE_ENTRIES", 1),
+                self.assertRaisesRegex(ValueError, "entry limit"),
+            ):
+                spec_members(root, "specs")
+            with (
+                patch("mutant.workspace.MAX_SPEC_FILES", 1),
+                self.assertRaisesRegex(ValueError, "file limit"),
+            ):
+                spec_members(root, "specs")
+            self.assertEqual(
+                spec_members(root, "specs"), ("specs/extra.spec", "specs/stock.spec")
+            )
+
+    def test_spec_tree_rejects_reparse_points_and_case_collisions(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "specs").mkdir()
+            with patch("mutant.workspace.os.scandir") as scan:
+                listing = scan.return_value.__enter__
+                for mode, flags in (
+                    (stat.S_IFLNK, 0),
+                    (stat.S_IFDIR, REPARSE_POINT_ATTRIBUTE),
+                ):
+                    listing.return_value = [
+                        SimpleNamespace(
+                            name="external",
+                            stat=lambda **_kwargs: SimpleNamespace(
+                                st_mode=mode, st_file_attributes=flags
+                            ),
+                        )
+                    ]
+                    with self.assertRaisesRegex(ValueError, "must not contain links"):
+                        spec_members(root, "specs")
+                listing.return_value = [
+                    SimpleNamespace(
+                        name=name,
+                        stat=lambda **_kwargs: SimpleNamespace(st_mode=stat.S_IFREG),
+                    )
+                    for name in ("Stock.spec", "stock.spec")
+                ]
+                with self.assertRaisesRegex(ValueError, "unique across platforms"):
+                    spec_members(root, "specs")
+                listing.return_value = [
+                    SimpleNamespace(
+                        name="QUERIES",
+                        stat=lambda **_kwargs: SimpleNamespace(st_mode=stat.S_IFREG),
+                    ),
+                    SimpleNamespace(
+                        name="queries",
+                        stat=lambda **_kwargs: SimpleNamespace(st_mode=stat.S_IFDIR),
+                    ),
+                ]
+                with self.assertRaisesRegex(ValueError, "unique across platforms"):
+                    spec_members(root, "specs")
+
     def test_reader_never_requests_an_unbounded_source_read(self) -> None:
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

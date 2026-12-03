@@ -101,6 +101,13 @@ def gauge_selection(source: bytes, scenario: str) -> tuple[int, tuple[str, ...]]
     return heading, tuple(step[3] for step in steps)
 
 
+def gauge_steps(source: bytes) -> dict[str, tuple[str, ...]]:
+    return {
+        scenario: tuple(step[3] for step in steps)
+        for scenario, (_, steps) in _gauge_scenarios(_decode(source)).items()
+    }
+
+
 def _gauge_edit(source: str, target: Target) -> tuple[int, int, int, bytes, int]:
     scenarios = _gauge_scenarios(source)
     if target.scope not in scenarios:
@@ -214,6 +221,23 @@ def _call_site(item: ast.stmt) -> tuple[Operator, str, ast.Attribute]:
                         ):
                             return Operator.PLAYWRIGHT_INVERT, selector, method
     raise UnsupportedTestware("Unknown action, receiver, argument or matcher")
+
+
+def playwright_assertions(source: bytes, scope: str) -> tuple[str, ...]:
+    try:
+        module = ast.parse(_decode(source))
+    except (SyntaxError, RecursionError) as error:
+        raise UnsupportedTestware("The Playwright source cannot be parsed") from error
+    if not module.body:
+        raise UnsupportedTestware("Empty Playwright source")
+    return tuple(
+        dict.fromkeys(
+            site
+            for item in _python_body(module, scope)
+            for operator, site, _ in [_call_site(item)]
+            if operator is Operator.PLAYWRIGHT_INVERT
+        )
+    )
 
 
 def _python_edit(source: str, target: Target) -> tuple[int, int, int, bytes, None]:

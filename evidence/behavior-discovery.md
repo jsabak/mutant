@@ -1,0 +1,25 @@
+# Allowlisted behavior discovery
+
+R2. Acceptance scope FR-01, FR-02, A-03, A-04, A-05, A-08, A-14 and replay from A-20. Expand only explicitly listed HTTP integer and NiceGUI label text alternatives. Keep the existing inbound adapters, controls and assertion attribution. Reject malformed or duplicate declarations and verify the exact plan before execution.
+
+| Fixture | Allowed alternatives | Frozen expected outcomes |
+|---|---|---|
+| Inventory HTTP stock count | `0`, `12` | Both `DETECTED` by the exact stock value assertion |
+| Inventory HTTP stock status | `12` | `SURVIVED` with the stock changed and status unchanged |
+| NiceGUI availability text | `Available items: 0`, `Available items: 12` | Each `SURVIVED` for visibility and `DETECTED` for the value assertion |
+
+## Verification on 2026-12-02
+
+- `python -m unittest discover -s tests -p test_project.py` passed 20 tests. `python -m unittest discover -s tests -p test_nicegui.py` passed 13 tests. They cover exact allowlist expansion, duplicate and no-op values, invalid types, out-of-range integers, oversized oracles, and tampered NiceGUI plans rejected before native startup. The general CLI and demo planner emitted identical NiceGUI plans.
+- Windows x64 ran `mutant plan --discover` and `mutant run` for the inventory `http-discovery.toml`, and `mutant plan --discover` and `python -m examples.nicegui_demo run` for the NiceGUI demo. Both reports matched the frozen verdicts, including two passing controls and one corroborated changed browser observation per trial. Replay of the zero replacement returned `DETECTED` for both adapters. The original `scripts/check_nicegui.py` suite passed as well. See `windows-final.txt`, `http-win-final/`, `nicegui-win-final/` and the replay directories under `.quality/behavior-discovery/`. The batch exited 0 after 101.1 seconds.
+- Native checks used CPython 3.12.4, Gauge 1.6.35, GetGauge and Gauge Python 0.5.3, Playwright 1.65.2, Chromium 159.0.8154.6 and NiceGUI 4.1.0. The runners confirmed unchanged source files. A separate evidence check verified the exact planned field and value in every browser observation, unchanged forwarded bytes in each control, changed bytes in each variant, and relevant assertion attribution for every detection.
+- The independent R2 review found that HTTP expansion could build oversized messages and that NiceGUI oracle length was checked after native startup. The planner now validates templates, choices, and composed oracle messages first. The review rechecked the fixes without finding a blocking issue.
+- Ubuntu WSL installed the new wheel offline into a fresh environment outside the checkout. The fixture used the pinned NiceGUI requirements and a temporary Chromium launcher that supplied WSL's isolated browser libraries to the existing browser binary. The HTTP run exited 0 in 61.5 seconds, the NiceGUI run in 52.5 seconds, and NiceGUI replay in 14.7 seconds. Both plans, reports and evidence streams matched the Windows files byte for byte. See `linux-native.txt`, `http-linux/`, `nicegui-linux/` and `nicegui-replay-linux/`.
+- `python scripts/check_seed.py`, Actionlint 1.7.12, `git diff --check` and `python scripts/check_foundation.py` passed. The Windows and Ubuntu WSL foundation runs each completed 18 script and 101 project tests. The final Windows run took 15.3 seconds. See `foundation-win.txt` and `foundation-linux.txt`.
+- Bandit 1.8.6 found no medium or high issues, and `pip-audit` 2.10.1 found no known vulnerabilities in 15 locked consumer dependencies and 48 declared NiceGUI fixture dependencies. Gitleaks 8.30.1 passed on history and the staged files. `python scripts/check_self_assurance.py` exited 0 in 168.2 seconds with 295/312 core branches covered (94.6%), 26/26 classifier branches and a mutation score of 2020/2467 (81.9%). See `gates-linux.txt`, `audit.json`, `fixture-audit.json` and `self-assurance/`.
+
+## PR #11 conflict resolution repair on 2026-12-03
+
+The branch update `da58c24` brought back the single-label launcher and lost imports from the discovery tests. It also duplicated outdated instructions. Ruff reproduced the failure locally, matching the failed Foundation jobs. Restoring the launcher, tests and guide from `aba83bc` restores the verified discovery path. The merge commit and `main` ancestry remain in the branch. [Failed PR run](https://github.com/jsabak/mutant/actions/runs/47061197849) · [Last green run before the branch update](https://github.com/jsabak/mutant/actions/runs/47059554398)
+
+Windows CPython 3.12.4 ran 18 script and 106 project tests through `python scripts/check_foundation.py` in 14.5 seconds, exit 0. The native HTTP and NiceGUI campaigns both matched the frozen verdicts and the previous report and evidence bytes. Both replays detected the selected mutation, and the original NiceGUI suite passed its live diagnostics. The native batch took 85.5 seconds and exited 0. Independent review confirmed the three restored files exactly match the last green revision. See `.quality/pr-11-fix/foundation-win.txt` and `native-windows.txt`.
