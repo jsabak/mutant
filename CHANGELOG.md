@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- Preserve Gauge specification and scenario tags, including indented continuations, and descriptions when generating variants. Discovery targets executable steps after setup.
+- Parse Gauge static arguments with empty values, Unicode, URL text, and escapes. Keep UTF-8 byte positions under LF and CRLF, and report unterminated arguments by line.
+- Match Gauge's scanner limits during planning and replacement so native runs execute the same steps the plan selected. [Verification](evidence/gauge-static-syntax.md)
+
 ## 0.3.0
 
 - Discover Gauge step removals and Playwright text assertion inversions offline with `plan --discover`.
