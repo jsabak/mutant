@@ -1,6 +1,6 @@
 # Project state — living handoff
 
-**Status:** M0 through M4 are complete. Version `0.3.0` includes discovery for testware, allowlisted responses and Gauge spec folders. [GitHub releases](https://github.com/jsabak/mutant/releases) · [Changelog](CHANGELOG.md)
+**Status:** M0 through M4 are complete. Version `0.3.1` improves Gauge parsing and preserves tags, descriptions, and static argument boundaries through discovery, execution, and replay. [GitHub releases](https://github.com/jsabak/mutant/releases) · [Changelog](CHANGELOG.md)
 
 **Product name:** MUTANT — MUTANT Uncovers Testware Assumptions Nobody Tested. Primary brand color: `#D17000`. The owner selected `mutant`, Apache-2.0 and the public GitHub repository `jsabak/mutant`. The source release includes both [mascot variants](assets/branding/README.md).
 
