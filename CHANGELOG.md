@@ -1,10 +1,15 @@
 # Changelog
 
-## 0.1.1
+## 0.3.0
 
-- Use one hash-locked GetGauge version for the Python package, the matching Gauge plugin, and the installed runtime's version checks.
-- Authenticate GitHub release metadata requests in CI and retry expired signed Gauge download redirects. Verify the downloaded archives before staging them for offline installation.
-- Update the pinned Gauge and CI dependencies, including the transitive requirements for mypy and pip-audit.
+- Discover Gauge step removals and Playwright text assertion inversions offline with `plan --discover`.
+- Discover HTTP response and NiceGUI label mutations from explicitly allowed fields and replacement values. The NiceGUI demo launcher verifies and executes its discovered plans and replays.
+- Discover nested Gauge `.spec` files under a configured `spec_dir` in a single campaign. Each trial identifies its source spec, including when scenario names are shared across files. [Consumer guide](docs/CONSUMER.md#discover-a-folder-of-gauge-specs)
+
+## 0.2.0
+
+- Add an optional NiceGUI label adapter for caller-owned synchronous Playwright contexts, with a synthetic Gauge example, display evidence and replay. [NiceGUI guide](docs/NICEGUI.md)
+- Use one hash-locked GetGauge version for the Python package, Gauge plugin and native version checks. Verify downloaded Gauge archives before offline provisioning.
 
 ## 0.1.0
 

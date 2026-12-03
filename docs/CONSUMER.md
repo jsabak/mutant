@@ -12,7 +12,7 @@ python scripts/setup_gauge.py .quality/gauge
 python -m pip install --no-index --no-build-isolation --no-deps --require-hashes --find-links .quality/gauge -r requirements-gauge-runner.txt
 python -m playwright install chromium --only-shell
 python scripts/build_local.py .quality/local-dist
-python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.1.1-py3-none-any.whl
+python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.3.0-py3-none-any.whl
 ```
 
 Set `GAUGE_HOME` to the absolute path of `.quality/gauge/gauge-home` and add the absolute path of `.quality/gauge/bin` to the front of `PATH`. For a released wheel, use the consumer guide at its Git tag to get the matching toolchain. The `mutant` project on PyPI belongs to a different tool. Supply the preinstalled browser path through `PLAYWRIGHT_BROWSERS_PATH` when needed. For an isolated Linux host library directory, pass `--browser-libs DIRECTORY` to `doctor`, `run` and `replay`.
@@ -30,19 +30,56 @@ mutant report --input inventory-run/report.json --output inventory-review.html
 
 Read the experiment IDs from `inventory-plan.json` or `report.json`. To replay, pass one of those IDs to `mutant replay --project examples/inventory --plan-file inventory-plan.json --mutant ID --output-dir inventory-replay`. An edit to any declared input invalidates the plan before native execution. Replay uses fresh controls and preserves the per-trial deadline.
 
+## Discover testware mutations
+
+Use the [inventory discovery configuration](../examples/inventory/discovery.toml) to generate experiments for the bundled stock-checking app. It declares the source files, a browser evidence probe, and the Gauge scenario that calls the instrumented Playwright helper.
+
+```text
+mutant plan --discover --project examples/inventory --config discovery.toml --output discovered-plan.json
+mutant run --project examples/inventory --config discovery.toml --plan-file discovered-plan.json --output-dir discovered-run
+```
+
+Discovery parses the selected Gauge spec offline and proposes removing one step at a time after the first step of each scenario. Keep any setup required by the scenario in that first step. For each helper listed under `discovery.playwright`, discovery locates unambiguous, supported `to_have_text` and `not_to_have_text` calls in the named function and proposes one inversion per call. The `run_playwright_helper` hook supplies reachability evidence during execution. The probe corroborates the unchanged browser observation during both controls and the testware variant.
+
+The plan lists source locations and reasons for skipped scenarios and helpers. An empty set of eligible mutations is an input error. The campaign budget still limits execution. Use the same `--config` for `run` and `replay`, which verify the plan before executing it. To check the toolchain first, run `mutant doctor --discover --project examples/inventory --config discovery.toml`.
+
+## Discover HTTP response mutations
+
+The [HTTP discovery example](../examples/inventory/http-discovery.toml) lists the permitted `stock` field, its original value, and the allowed replacements for each scenario. MUTANT emits one trial per listed replacement. The existing HTTP adapter handles one top-level integer field in the declared loopback GET response. The oracle names the Gauge step and source assertion. In its failure message, `{changed}` is replaced by the selected integer. The plan includes the field, original value and replacement for each trial.
+
+```text
+mutant plan --discover --project examples/inventory --config http-discovery.toml --output http-plan.json
+mutant run --project examples/inventory --config http-discovery.toml --plan-file http-plan.json --output-dir http-run
+```
+
+Omit `discovery.probe` for HTTP-only discovery. Include it to also discover testware mutations. See the [NiceGUI guide](NICEGUI.md) for allowlisted label updates.
+
+## Discover a folder of Gauge specs
+
+Set `spec_dir = "specs"` in place of `spec` to discover a single campaign for the entire Gauge specs tree. You can also select a subtree such as `specs/queries`. Discovery includes nested `.spec` files, fingerprints their paths and contents, and rejects links, case collisions, and unsupported spec syntax. The current bounds are 100 specs and 2,000 inspected directory entries.
+
+```text
+mutant plan --discover --project examples/inventory --config folder-discovery.toml --output folder-plan.json
+mutant run --project examples/inventory --config folder-discovery.toml --plan-file folder-plan.json --output-dir folder-run
+```
+
+The [folder config](../examples/inventory/folder-discovery.toml) uses three specs, including a nested spec and a scenario name reused in two files. Each HTTP target and Playwright binding supplies its own project-relative `spec` path. Gauge step discovery already knows the file for each candidate. The plan and native evidence carry that path alongside the scenario name and trial ID. All trials share the campaign budget. Adding, removing, renaming or editing a spec invalidates the plan. To replay a trial, use its ID with the same config and plan.
+
 The [JSON schema](../mutant/report-v1.schema.json) describes the versioned report. The HTML shows the same dispositions, reasons and family metrics. `evidence.jsonl` contains scenario identity, the selected path and response-field pointer, corroborated browser version and payload digests, and testware edit digests. Native stack text and arbitrary payloads stay out of these artifacts.
 
 The conditional rate uses `DETECTED / (DETECTED + SURVIVED)` in each family. Activation and conclusive coverage use all planned entries, including pending and excluded entries. A missing denominator has no rate.
 
 ## Adapt your synthetic project
 
-Declare one Gauge spec, an explicit `step_impl/__init__.py` and the Python step modules. Use a simple Markdown spec with unique headings, ordinary steps and quoted literal arguments. Gauge validates original and variant bindings. Use a dedicated synchronous Playwright module with one typed helper and literal locators for Python edits.
+Declare a Gauge spec or a discovery subtree, an explicit `step_impl/__init__.py` and the Python step modules. Use simple Markdown specs with unique headings within each file, ordinary steps and quoted literal arguments. Gauge validates original and variant bindings. Use a dedicated synchronous Playwright module with one typed helper and literal locators for Python edits.
 
 Use `mutant.instrumentation.observed_page(browser)` around the page interaction in your browser setup. The hook opens a fresh context and observes the configured DOM field. Add an after-step hook that calls `record_gauge_step`. Wrap the selected Python helper with `run_playwright_helper(helper, page)` to prove that the copied function ran. The [example step definitions](../examples/inventory/step_impl/inventory.py) show the three hooks. For response mutations, associate the relevant Gauge step, source file, unique Python assertion and expected failure text with the intervention.
 
 Supply immutable HTML and JSON bytes for the local server. The browser reads the page and one exact bodyless GET for the response. Behavior changes replace one top-level integer and require evidence that the DOM displayed it. The adapter blocks further HTTP routes and keeps WebSockets local. Run trusted synthetic projects and fixture code that you own. Native Python test code executes with the caller's permissions. The synthetic runtime excludes remote targets, extra Gauge plugins, external fixture assets, Gauge concepts and tables, and async Playwright.
 
 ## Limits, CI and extensions
+
+For NiceGUI, use the standalone label adapter in your existing Gauge project or run the fixed synthetic example with its dedicated launcher. [NiceGUI guide](NICEGUI.md)
 
 Set `seconds`, `experiment_seconds` and `max_mutants` in the `[limits]` table. An incomplete report retains pending IDs. Native cleanup can run after a deadline. An active output watchdog polls native captures and interrupts excessive output.
 

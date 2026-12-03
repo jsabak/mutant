@@ -1,0 +1,19 @@
+schema_version = 1
+spec = "specs/inventory.spec"
+steps = ["step_impl/__init__.py", "step_impl/inventory.py", "step_impl/stock_helper.py"]
+
+[application]
+html = "application/index.html"
+response = "application/inventory.json"
+path = "/api/inventory"
+
+[limits]
+seconds = 360
+max_mutants = 7
+experiment_seconds = 90
+
+[discovery]
+probe = { field = "stock", locator = "#stock", original = 7, changed = 12 }
+playwright = [
+    { scenario = "Stock helper", member = "step_impl/stock_helper.py", scope = "check_stock" },
+]

@@ -17,4 +17,4 @@ A matched pass-through baseline and evidence of actual delivery are mandatory. D
 
 ## Evidence and follow-up
 
-Seed-level requirement; implementation evidence is pending.
+The optional NiceGUI adapter extends the initial transport scope to a specific incoming label update. [ADR-0014](ADR-0014-nicegui-label-updates.md)

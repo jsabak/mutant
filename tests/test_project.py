@@ -1,13 +1,19 @@
 """Verify the synthetic project plan and the bounded extension contract."""
 
 import hashlib
+import json
 import shutil
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
+from mutant.campaign import Exit
+from mutant.cli import main
 from mutant.extensions import ArgumentOperator, OperatorRegistry
 from mutant.identity import canonical_id
 from mutant.probe import Probe, fixture_path, loopback_origin, strict_object
@@ -15,6 +21,305 @@ from mutant.project import Oracle, load_project
 from mutant.testware import UnsupportedTestware, apply
 
 INVENTORY = Path(__file__).resolve().parents[1] / "examples/inventory"
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_folder_plan_qualifies_trials_by_spec_and_is_root_independent(self) -> None:
+        project = load_project(INVENTORY, "folder-discovery.toml", discover=True)
+        self.assertEqual(
+            project.specs,
+            ("specs/archive.spec", "specs/inventory.spec", "specs/queries/helper.spec"),
+        )
+        self.assertEqual(project.plan_data()["discovery"]["specs"], list(project.specs))
+        self.assertEqual(len(project.trials), 8)
+        self.assertEqual(
+            {row["spec"] for row in project.plan_data()["experiments"]},
+            set(project.specs),
+        )
+        primaries = [
+            trial
+            for trial in project.trials
+            if trial.row.operator == "behavior.http.json.replace"
+        ]
+        self.assertEqual(
+            {trial.spec for trial in primaries},
+            {"specs/archive.spec", "specs/inventory.spec"},
+        )
+        self.assertEqual({trial.row.scenario for trial in primaries}, {"Stock count"})
+        self.assertEqual(len({trial.row.id for trial in primaries}), 2)
+        helper = next(
+            trial for trial in project.trials if trial.row.family == "test_code"
+        )
+        self.assertEqual(helper.spec, "specs/queries/helper.spec")
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            self.assertEqual(
+                project.plan_bytes(),
+                load_project(
+                    copied, "folder-discovery.toml", discover=True
+                ).plan_bytes(),
+            )
+
+    def test_folder_plan_is_stale_when_a_spec_is_added(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            copied = directory / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            plan_path = directory / "plan.json"
+            output = directory / "run"
+            flags = ["--project", str(copied), "--config", "folder-discovery.toml"]
+            project = load_project(copied, "folder-discovery.toml", discover=True)
+            self.assertEqual(
+                main(["plan", *flags, "--discover", "--output", str(plan_path)]),
+                Exit.PASS,
+            )
+            (copied / "specs/queries/extra.spec").write_bytes(
+                (copied / "specs/archive.spec").read_bytes()
+            )
+            self.assertFalse(project.originals_intact())
+            stderr = StringIO()
+            with redirect_stderr(stderr):
+                result = main(
+                    [
+                        "run",
+                        *flags,
+                        "--plan-file",
+                        str(plan_path),
+                        "--output-dir",
+                        str(output),
+                    ]
+                )
+            self.assertEqual(result, Exit.INVALID_INPUT)
+            self.assertIn("The plan is stale", stderr.getvalue())
+            self.assertFalse(output.exists())
+
+    def test_folder_configuration_rejects_mixed_sources_and_cross_spec_bindings(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            config = copied / "folder-discovery.toml"
+            original = config.read_text(encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "spec_dir with discovery mode"):
+                load_project(copied, config.name)
+            for before, after, reason in (
+                (
+                    'spec_dir = "specs"',
+                    'spec_dir = "specs"\nspec = "specs/inventory.spec"',
+                    "spec_dir with discovery mode",
+                ),
+                (
+                    'spec_dir = "specs"',
+                    'spec_dir = "../specs"',
+                    "portable relative path",
+                ),
+                (
+                    'spec = "specs/queries/helper.spec"',
+                    'spec = "specs/archive.spec"',
+                    "scenario in its selected spec",
+                ),
+                (
+                    'spec = "specs/queries/helper.spec"',
+                    'spec = "specs/other.spec"',
+                    "scenario in its selected spec",
+                ),
+                (
+                    'spec = "specs/inventory.spec"',
+                    'spec = "../elsewhere.spec"',
+                    "scenario in its selected spec",
+                ),
+            ):
+                with self.subTest(after=after):
+                    config.write_text(
+                        original.replace(before, after, 1), encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(ValueError, reason):
+                        load_project(copied, config.name, discover=True)
+
+    def test_http_discovery_expands_only_configured_fields_and_values(self) -> None:
+        project = load_project(INVENTORY, "http-discovery.toml", discover=True)
+        self.assertEqual(
+            {
+                (trial.row.scenario, trial.probe.field, trial.probe.changed)
+                for trial in project.trials
+            },
+            {
+                ("Stock count", "stock", 0),
+                ("Stock count", "stock", 12),
+                ("Stock status", "stock", 12),
+            },
+        )
+        self.assertEqual(project.plan_data()["discovery"]["skipped"], [])
+        for trial in project.trials:
+            self.assertEqual(trial.row.operator, "behavior.http.json.replace")
+            self.assertIsNone(trial.edit)
+            if trial.row.scenario == "Stock count":
+                assert trial.oracle is not None
+                self.assertEqual(
+                    trial.oracle.failure,
+                    f"Expected stock 7, observed {trial.probe.changed}",
+                )
+        self.assertEqual(
+            {row["replacement"] for row in project.plan_data()["experiments"]}, {0, 12}
+        )
+
+    def test_http_discovery_rejects_bad_allowlists(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            config = copied / "http-discovery.toml"
+            original = config.read_text(encoding="utf-8")
+            for before, after, reason in (
+                ("[0, 12]", "[]", "distinct integers"),
+                ("[0, 12]", "[12, 12]", "distinct integers"),
+                ("[0, 12]", "[true]", "distinct integers"),
+                ("[0, 12]", "[7]", "distinct safe integers"),
+                ("[0, 12]", "[9007199254740992]", "distinct safe integers"),
+                (
+                    "Expected stock 7, observed {changed}",
+                    "x" * 513,
+                    "Invalid declared Gauge oracle",
+                ),
+                (
+                    'field = "stock"',
+                    'field = "unknown"',
+                    "disagrees with the declared original",
+                ),
+                (
+                    'field = "stock"',
+                    'field = "stock"\npath = "/different"',
+                    "Declare one HTTP field",
+                ),
+                (
+                    'failure = "Expected stock 7, observed {changed}"',
+                    "failure = false",
+                    "exact oracle failure",
+                ),
+            ):
+                with self.subTest(after=after):
+                    config.write_text(
+                        original.replace(before, after, 1), encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(ValueError, reason):
+                        load_project(copied, "http-discovery.toml", discover=True)
+
+    def test_discovery_requires_opt_in_and_respects_the_plan_limit(self) -> None:
+        with self.assertRaisesRegex(ValueError, r"needs a \[discovery\] table"):
+            load_project(INVENTORY, "campaign.toml", discover=True)
+        with (
+            patch("mutant.project.MAX_PLANNED", 4),
+            self.assertRaisesRegex(ValueError, "Discovery exceeds the plan limit"),
+        ):
+            load_project(INVENTORY, "discovery.toml", discover=True)
+
+    def test_inventory_sites_and_ids_are_independent_of_checkout_path(self) -> None:
+        project = load_project(INVENTORY, "discovery.toml", discover=True)
+        edits = set()
+        for trial in project.trials:
+            self.assertIsNone(trial.unsupported)
+            edit = trial.edit
+            assert edit is not None
+            edits.add((trial.row.scenario, trial.row.operator, edit.target.site))
+        self.assertEqual(
+            edits,
+            {
+                (
+                    "Stock count",
+                    "gauge.step.remove",
+                    "Confirm the inventory is visible",
+                ),
+                ("Stock count", "gauge.step.remove", 'Stock count is "7"'),
+                ("Stock status", "gauge.step.remove", 'Stock status is "ready"'),
+                ("Reorder level", "gauge.step.remove", 'Reorder level is "3"'),
+                ("Stock helper", "python.pw.assert.invert", "#stock"),
+            },
+        )
+        skipped = project.plan_data()["discovery"]["skipped"]
+        self.assertEqual(len(skipped), 1)
+        self.assertEqual(skipped[0]["scenario"], "Stock helper")
+        self.assertIn("reserved for setup", skipped[0]["reason"])
+        self.assertTrue(project.originals_intact())
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            self.assertEqual(
+                project.plan_bytes(),
+                load_project(copied, "discovery.toml", discover=True).plan_bytes(),
+            )
+
+    def test_ambiguity_and_helpers_outside_the_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "inventory"
+            shutil.copytree(INVENTORY, copied)
+            spec = copied / "specs/inventory.spec"
+            spec.write_text(
+                spec.read_text(encoding="utf-8").replace(
+                    '* Stock count is "7"', '* Stock count is "7"\n* Stock count is "7"'
+                ),
+                encoding="utf-8",
+            )
+            helper = copied / "step_impl/stock_helper.py"
+            with helper.open("a", encoding="utf-8") as source:
+                source.write(
+                    '    expect(page.locator("#stock")).not_to_have_text("8")\n'
+                )
+            project = load_project(copied, "discovery.toml", discover=True)
+            self.assertEqual(len(project.trials), 2)
+            skipped = project.plan_data()["discovery"]["skipped"]
+            self.assertIn("duplicate step text", skipped[0]["reason"])
+            self.assertIn("one exact occurrence", skipped[-1]["reason"])
+            self.assertEqual(skipped[-1]["member"], "step_impl/stock_helper.py")
+            spec.write_text(
+                "# Inventory\n\n## Stock helper\n* Exercise the inventory page helper\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(
+                ValueError, "no eligible mutations.*one exact occurrence"
+            ):
+                load_project(copied, "discovery.toml", discover=True)
+            config = copied / "discovery.toml"
+            config.write_text(
+                config.read_text(encoding="utf-8").replace(
+                    'member = "step_impl/stock_helper.py"', 'member = "../foreign.py"'
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(
+                ValueError, "declared scenario and step source"
+            ):
+                load_project(copied, "discovery.toml", discover=True)
+
+    def test_cli_rejects_tampered_discovery_before_execution(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            plan_path = directory / "plan.json"
+            output = directory / "run"
+            base = ["--project", str(INVENTORY), "--config", "discovery.toml"]
+            self.assertEqual(
+                main(["plan", *base, "--discover", "--output", str(plan_path)]),
+                Exit.PASS,
+            )
+            document = json.loads(plan_path.read_bytes())
+            self.assertEqual(len(document["experiments"]), 5)
+            document["experiments"][0]["line"] += 1
+            plan_path.write_bytes((json.dumps(document, indent=2) + "\n").encode())
+            stderr = StringIO()
+            with redirect_stderr(stderr):
+                result = main(
+                    [
+                        "run",
+                        *base,
+                        "--plan-file",
+                        str(plan_path),
+                        "--output-dir",
+                        str(output),
+                    ]
+                )
+            self.assertEqual(result, Exit.INVALID_INPUT)
+            self.assertIn("The plan is stale", stderr.getvalue())
+            self.assertFalse(output.exists())
 
 
 class ProjectTests(unittest.TestCase):
