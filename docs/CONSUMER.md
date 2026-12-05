@@ -12,7 +12,7 @@ python scripts/setup_gauge.py .quality/gauge
 python -m pip install --no-index --no-build-isolation --no-deps --require-hashes --find-links .quality/gauge -r requirements-gauge-runner.txt
 python -m playwright install chromium --only-shell
 python scripts/build_local.py .quality/local-dist
-python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.3.1-py3-none-any.whl
+python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.3.2-py3-none-any.whl
 ```
 
 Set `GAUGE_HOME` to the absolute path of `.quality/gauge/gauge-home` and add the absolute path of `.quality/gauge/bin` to the front of `PATH`. For a released wheel, use the consumer guide at its Git tag to get the matching toolchain. The `mutant` project on PyPI belongs to a different tool. Supply the preinstalled browser path through `PLAYWRIGHT_BROWSERS_PATH` when needed. For an isolated Linux host library directory, pass `--browser-libs DIRECTORY` to `doctor`, `run` and `replay`.
@@ -39,17 +39,17 @@ mutant plan --discover --project examples/inventory --config discovery.toml --ou
 mutant run --project examples/inventory --config discovery.toml --plan-file discovered-plan.json --output-dir discovered-run
 ```
 
-Discovery parses the selected Gauge spec offline and proposes removing one step at a time after the first step of each scenario. Keep any setup required by the scenario in that first step. For each helper listed under `discovery.playwright`, discovery locates unambiguous, supported `to_have_text` and `not_to_have_text` calls in the named function and proposes one inversion per call. The `run_playwright_helper` hook supplies reachability evidence during execution. The probe corroborates the unchanged browser observation during both controls and the testware variant.
+Discovery parses the selected Gauge spec offline and proposes removing one step at a time after the first step of each scenario. Keep any setup required by the scenario in that first step. For each helper listed under `discovery.playwright`, discovery proposes one inversion per supported text, visibility, or count assertion in the named function. The `run_playwright_helper` hook supplies reachability evidence during execution. The probe corroborates the unchanged browser observation during both controls and the testware variant.
 
 Specs can contain plain description paragraphs and comma-separated `Tags:` at the specification and scenario levels. Indent continuation lines after a trailing comma, and complete the list before an executable step. MUTANT preserves this text and the original LF or CRLF endings in each variant. [Gauge specification syntax](https://docs.gauge.org/writing-specifications#tags)
 
-Steps can contain several double-quoted static arguments, including empty values, Unicode, and URLs as text. Gauge reads `\"` and `\\` as a quote and a backslash, and `\n` and `\t` as a newline and a tab. Other backslash escapes quote the following character. For `gauge.arg.replace`, select a step containing exactly one argument and supply a changed, nonempty value using letters, digits, underscores, spaces, or `.,!?:-`. The mutation changes only the bytes inside the selected quotes.
+Steps can contain several double-quoted static arguments, including empty values, Unicode, and URLs as text. Gauge reads `\"` and `\\` as a quote and a backslash, and `\n` and `\t` as a newline and a tab. Other backslash escapes quote the following character. An unindexed `gauge.arg.replace` declaration selects a step containing one argument. Indexed declarations identify an argument within a step with several arguments. Supply a changed, nonempty value using letters, digits, underscores, spaces, or `.,!?:-`. The mutation changes only the bytes inside the selected quotes.
 
 The plan lists source locations and reasons for skipped scenarios and helpers. An empty set of eligible mutations is an input error. The campaign budget still limits execution. Use the same `--config` for `run` and `replay`, which verify the plan before executing it. To check the toolchain first, run `mutant doctor --discover --project examples/inventory --config discovery.toml`.
 
 ## Discover HTTP response mutations
 
-The [HTTP discovery example](../examples/inventory/http-discovery.toml) lists the permitted `stock` field, its original value, and the allowed replacements for each scenario. MUTANT emits one trial per listed replacement. The existing HTTP adapter handles one top-level integer field in the declared loopback GET response. The oracle names the Gauge step and source assertion. In its failure message, `{changed}` is replaced by the selected integer. The plan includes the field, original value and replacement for each trial.
+The [HTTP discovery example](../examples/inventory/http-discovery.toml) lists the top-level integer `stock` field, its original value, and the allowed replacements for each scenario. MUTANT emits one trial per listed replacement in the declared loopback GET response. The oracle names the Gauge step and source assertion. In its failure message, `{changed}` is replaced by the selected integer. The plan includes the field, original value and replacement for each trial.
 
 ```text
 mutant plan --discover --project examples/inventory --config http-discovery.toml --output http-plan.json
@@ -57,6 +57,26 @@ mutant run --project examples/inventory --config http-discovery.toml --plan-file
 ```
 
 Omit `discovery.probe` for HTTP-only discovery. Include it to also discover testware mutations. See the [NiceGUI guide](NICEGUI.md) for allowlisted label updates.
+
+## Discover the additional mutation operators
+
+The [operator fixture](../examples/operators/discovery.toml) exercises the new operators with one configured local JSON response.
+
+```text
+mutant plan --discover --project examples/operators --config discovery.toml --output operator-plan.json
+mutant run --project examples/operators --config discovery.toml --plan-file operator-plan.json --output-dir operator-run
+mutant replay --project examples/operators --config discovery.toml --plan-file operator-plan.json --mutant ID --output-dir operator-replay
+```
+
+- `discovery.playwright` also discovers inversion of `to_be_visible()` and `to_have_count(n)`, including the corresponding negated forms. Count expectations use a nonnegative literal integer.
+- `discovery.locators` takes a scenario, helper `member` and `scope`, original `site`, and a `values` list of alternate ID selectors. Use an assertion-only helper and a uniquely selected text assertion. The runtime verifies both IDs match once before and after the helper. `python.pw.assert.locator.replace` edits only the selected selector literal.
+- `discovery.gauge` takes a scenario, exact step text in `site`, zero-based `argument`, decoded `original` string, and allowed replacement `values`. An optional `oracle` declares an expected assertion failure. For explicit `[[experiments]]`, put `argument`, `original`, and `replacement` directly on a `gauge.arg.replace` declaration.
+- HTTP `values` supports integers, strings, and booleans. Each alternative must match `original` in JSON type. When the UI renders different text, set `display` to the baseline text followed by one string per alternative. An original `true` and replacement `false` can use `display = ["Available", "Unavailable"]`.
+- HTTP `swap = [0, 1]` exchanges two distinct items in the configured top-level `original` array. Use `display` to declare the visible original and changed order. `behavior.http.json.swap` preserves item contents and count. In a declared experiment, put the original and swapped arrays and the pair of rendered strings in the `probe` table.
+
+Configure the HTTP probe against a final value that the fixture derives from the response. Shared loading or transition text can also match a DOM snapshot and is unsuitable for propagation evidence.
+
+Set `discovery.gauge_steps = false` to omit Gauge step removal. The explicitly configured argument replacements still run when `discovery.gauge` is present. For a Playwright-only plan, configure Playwright helpers or locator alternatives and omit `discovery.gauge` and `discovery.http`. Folder campaigns use a `spec` path on each configured target.
 
 ## Discover a folder of Gauge specs
 
@@ -79,7 +99,7 @@ Declare a Gauge spec or a discovery subtree, an explicit `step_impl/__init__.py`
 
 Use `mutant.instrumentation.observed_page(browser)` around the page interaction in your browser setup. The hook opens a fresh context and observes the configured DOM field. Add an after-step hook that calls `record_gauge_step`. Wrap the selected Python helper with `run_playwright_helper(helper, page)` to prove that the copied function ran. The [example step definitions](../examples/inventory/step_impl/inventory.py) show the three hooks. For response mutations, associate the relevant Gauge step, source file, unique Python assertion and expected failure text with the intervention.
 
-Supply immutable HTML and JSON bytes for the local server. The browser reads the page and one exact bodyless GET for the response. Behavior changes replace one top-level integer and require evidence that the DOM displayed it. The adapter blocks further HTTP routes and keeps WebSockets local. Run trusted synthetic projects and fixture code that you own. Native Python test code executes with the caller's permissions. The synthetic runtime excludes remote targets, extra Gauge plugins, external fixture assets, Gauge concepts and tables, and async Playwright.
+Supply immutable HTML and JSON bytes for the local server. The browser reads the page and one exact bodyless GET for the response. Behavior changes affect one top-level field and require evidence that the DOM displayed the changed value or order. The adapter blocks further HTTP routes and keeps WebSockets local. Run trusted synthetic projects and fixture code that you own. Native Python test code executes with the caller's permissions. The synthetic runtime excludes remote targets, extra Gauge plugins, external fixture assets, Gauge concepts and tables, and async Playwright.
 
 ## Limits, CI and extensions
 

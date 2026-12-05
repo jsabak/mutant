@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .probe import HTTP_REPLACE
+from .probe import HTTP_OPERATORS
 from .testware import Operator, Target, UnsupportedTestware, gauge_argument
 
 
@@ -20,7 +20,7 @@ class ArgumentOperator:
             or re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,4}", self.id)
             is None
             or len(self.id) > 80
-            or self.id in {*Operator, HTTP_REPLACE}
+            or self.id in {*Operator, *HTTP_OPERATORS}
             or type(self.version) is not int
             or not 1 <= self.version <= 65_535
             or not callable(self.replace)

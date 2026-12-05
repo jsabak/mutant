@@ -21,9 +21,68 @@ from mutant.project import Oracle, load_project
 from mutant.testware import UnsupportedTestware, apply
 
 INVENTORY = Path(__file__).resolve().parents[1] / "examples/inventory"
+OPERATORS = INVENTORY.with_name("operators")
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_operator_example_discovers_the_exact_allowlists(self) -> None:
+        project = load_project(OPERATORS, "discovery.toml", discover=True)
+        self.assertEqual(len(project.trials), 8)
+        self.assertEqual(project.plan_data()["discovery"]["skipped"], [])
+        by_scenario = {trial.row.scenario: trial for trial in project.trials}
+        self.assertEqual(by_scenario["Approval status"].probe.changed, "pending")
+        self.assertIs(by_scenario["Download availability"].probe.changed, False)
+        self.assertEqual(
+            by_scenario["Product order"].probe.observation(True), "Premium, Basic"
+        )
+        indexed = by_scenario["Delivery request"].edit
+        locator = by_scenario["Stock label"].edit
+        assert indexed is not None and locator is not None
+        self.assertEqual(
+            (indexed.original, indexed.replacement), (b"Courier", b"Pickup")
+        )
+        self.assertEqual(
+            (locator.original, locator.replacement), (b'"#stock"', b'"#reorder"')
+        )
+        assertions = [
+            trial.edit
+            for trial in project.trials
+            if trial.row.scenario == "Visibility and count"
+        ]
+        self.assertEqual(
+            {edit.replacement for edit in assertions if edit},
+            {b"not_to_be_visible", b"not_to_have_count"},
+        )
+
+    def test_invalid_operator_options_are_rejected_or_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "operators"
+            shutil.copytree(OPERATORS, copied)
+            config = copied / "discovery.toml"
+            original = config.read_text(encoding="utf-8")
+            for before, after in (
+                ("gauge_steps = false", 'gauge_steps = "false"'),
+                ("swap = [0, 1]", "swap = [true, 1]"),
+                ("swap = [0, 1]", "swap = [0, 0]"),
+                ("swap = [0, 1]", "swap = [0, 2]"),
+                ("values = [false]", 'values = ["false"]'),
+                ('display = ["Available", "Unavailable"]', 'display = ["Available"]'),
+                ('values = ["#reorder"]', 'values = ["#reorder", "#reorder"]'),
+                ("argument = 1", "argument = false"),
+            ):
+                config.write_text(original.replace(before, after, 1), encoding="utf-8")
+                with self.subTest(after=after), self.assertRaises(ValueError):
+                    load_project(copied, config.name, discover=True)
+            config.write_text(
+                original.replace('original = "Courier"', 'original = "Poland"'),
+                encoding="utf-8",
+            )
+            result = load_project(copied, config.name, discover=True).plan_data()
+            self.assertEqual(len(result["experiments"]), 7)
+            self.assertIn(
+                "declared original", result["discovery"]["skipped"][0]["reason"]
+            )
+
     def test_cli_discovers_executable_gauge_lines_in_tagged_spec(self) -> None:
         steps = (
             "Prepare the catalog",
@@ -663,6 +722,58 @@ class ProjectTests(unittest.TestCase):
 
 
 class ProbeTests(unittest.TestCase):
+    def test_typed_replacements_preserve_untargeted_values(self) -> None:
+        source = b'{"status":"approved","flag":true,"rows":[{"id":1},{"id":2}],"n":0}'
+        probes = (
+            Probe("status", "#status", "approved", "pending"),
+            Probe("flag", "#flag", True, False),
+            Probe(
+                "rows",
+                "#order",
+                [{"id": 1}, {"id": 2}],
+                [{"id": 2}, {"id": 1}],
+                ["1, 2", "2, 1"],
+            ),
+        )
+        for probe in probes:
+            with self.subTest(field=probe.field):
+                original = strict_object(source)
+                variant = strict_object(probe.replacement(source))
+                self.assertEqual(variant.pop(probe.field), probe.changed)
+                original.pop(probe.field)
+                self.assertEqual(variant, original)
+        self.assertEqual(probes[1].observation(False), "true")
+        self.assertEqual(probes[1].observation(True), "false")
+        self.assertEqual(probes[2].observation(False), "1, 2")
+        self.assertEqual(probes[2].observation(True), "2, 1")
+        with self.assertRaisesRegex(ValueError, "Negative zero"):
+            probes[0].replacement(source.replace(b'"n":0', b'"n":-0'))
+        with self.assertRaisesRegex(ValueError, "declared original"):
+            probes[1].replacement(source.replace(b"true", b"1"))
+
+    def test_array_swap_rejects_changed_items_and_missing_observations(self) -> None:
+        original = [1, 2, 3]
+        for changed in ([1, 2], [1, 2, 3], [2, 3, 1], [False, 1, 3]):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                Probe("items", "#order", original, changed, ["old", "new"])
+        with self.assertRaisesRegex(ValueError, "requires two rendered order"):
+            Probe("items", "#order", original, [2, 1, 3])
+        with self.assertRaisesRegex(ValueError, "distinct bounded rendered"):
+            Probe("items", "#order", original, [2, 1, 3], ["same", "same"])
+
+    def test_array_swap_keeps_field_order_inside_items(self) -> None:
+        probe = Probe(
+            "items",
+            "#order",
+            [{"a": 1, "b": 2}, {"a": 3, "b": 4}],
+            [{"a": 3, "b": 4}, {"a": 1, "b": 2}],
+            ["first", "second"],
+        )
+        self.assertEqual(
+            probe.replacement(b'{"items":[{"b":2,"a":1},{"b":4,"a":3}]}'),
+            b'{"items":[{"b":4,"a":3},{"b":2,"a":1}]}\n',
+        )
+
     def test_strict_json_contract_preserves_normal_payload_and_explains_rejection(
         self,
     ) -> None:

@@ -36,7 +36,7 @@ def check(output: Path) -> int:
     output = output.absolute()
     output.mkdir()
 
-    def run(cwd: Path, label: str, *argv: str) -> None:
+    def run(cwd: Path, label: str, *argv: str, timeout: int = 330) -> None:
         with (output / (label + ".txt")).open("xb") as stdout:
             subprocess.run(
                 [sys.executable, "-m", *argv],
@@ -44,7 +44,7 @@ def check(output: Path) -> int:
                 env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
                 stdout=stdout,
                 stderr=subprocess.STDOUT,
-                timeout=330,
+                timeout=timeout,
                 check=True,
             )
 
@@ -55,11 +55,12 @@ def check(output: Path) -> int:
             work / "mutant",
             ignore=shutil.ignore_patterns("__pycache__"),
         )
-        shutil.copytree(
-            ROOT / "examples/inventory",
-            work / "examples/inventory",
-            ignore=shutil.ignore_patterns("__pycache__"),
-        )
+        for fixture in ("inventory", "operators"):
+            shutil.copytree(
+                ROOT / "examples" / fixture,
+                work / "examples" / fixture,
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
         (work / "tests").mkdir()
         for name in PURE_TESTS:
             shutil.copyfile(ROOT / "tests" / name, work / "tests" / name)
@@ -87,7 +88,7 @@ def check(output: Path) -> int:
         coverage_path = output / "coverage.json"
         run(work, "coverage-export", "coverage", "json", "-o", str(coverage_path))
         # Mutmut's timeout status is evidence, not a counted kill.
-        run(work, "mutmut", "mutmut", "run", "--max-children", "2")
+        run(work, "mutmut", "mutmut", "run", "--max-children", "2", timeout=600)
         run(work, "mutmut-survivors", "mutmut", "results")
         run(work, "mutmut-export", "mutmut", "export-cicd-stats")
         shutil.copyfile(

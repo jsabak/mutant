@@ -41,11 +41,12 @@ from .instrumentation import (
     CASE_FILE,
     ENTERED_FILE,
     HTML_FILE,
+    LOCATORS_FILE,
     MARKER,
     RETURNED_FILE,
     STEPS_FILE,
 )
-from .probe import HTTP_REPLACE, strict_object
+from .probe import HTTP_OPERATORS, strict_object
 from .process import research_environment, run_bounded
 from .project import VERSIONS, Project, Trial
 from .testware import Operator, apply
@@ -276,7 +277,13 @@ class NativeRunner:
     ) -> Run | None:
         project = self.project
         edit = trial.edit if variant else None
-        mutation_enabled = variant and trial.row.operator == HTTP_REPLACE
+        mutation_enabled = variant and trial.row.operator in HTTP_OPERATORS
+        target = trial.edit.target if trial.edit is not None else None
+        locators = (
+            [target.site, target.replacement]
+            if target is not None and target.operator is Operator.PLAYWRIGHT_LOCATOR
+            else []
+        )
         selection = trial.mutant_selection if variant else trial.selection
         html = project.files[project.html]
         original = project.files[project.api_source]
@@ -326,6 +333,7 @@ class NativeRunner:
                                 "apply": mutation_enabled,
                                 "helper": helper[0],
                                 "scope": helper[1],
+                                "locators": locators,
                                 "step_sources": project.step_sources,
                             }
                         ),
@@ -399,15 +407,18 @@ class NativeRunner:
             browser = {}
             malformed = True
         expected_reads = (("GET", "/", None), ("GET", self.project.api_path, None))
+        expected = trial.probe.observation(mutation_enabled)
+        locator_trial = trial.row.operator == Operator.PLAYWRIGHT_LOCATOR
+        locators_verified = (
+            not locator_trial or _capture(capture.workspace, LOCATORS_FILE) == MARKER
+        )
         delivered = (
-            type(browser.get("observed")) is int
+            type(browser.get("observed")) is type(expected)
             and browser
             == {
                 "upstream_sha256": hashlib.sha256(original).hexdigest(),
                 "delivered_sha256": hashlib.sha256(changed).hexdigest(),
-                "observed": trial.probe.changed
-                if mutation_enabled
-                else trial.probe.original,
+                "observed": expected,
                 "chromium": VERSIONS["chromium"],
                 "apply": mutation_enabled,
             }
@@ -415,7 +426,7 @@ class NativeRunner:
             and capture.requests == expected_reads
         )
         chromium = VERSIONS["chromium"] if delivered else None
-        if not delivered:
+        if not delivered or not locators_verified:
             activation = Activation.UNKNOWN
         elif mutation_enabled:
             activation = Activation.ACTIVATED
@@ -425,10 +436,13 @@ class NativeRunner:
             activation = Activation.NOT_ACTIVATED
 
         def failure(step: str, message: str, stack: str) -> bool:
-            if not (variant and delivered):
+            if not (variant and delivered and locators_verified):
                 return False
             frames = terminal_assertion_frames(message, stack)
-            if edit is not None and edit.target.operator is Operator.PLAYWRIGHT_INVERT:
+            if edit is not None and edit.target.operator in {
+                Operator.PLAYWRIGHT_INVERT,
+                Operator.PLAYWRIGHT_LOCATOR,
+            }:
                 installed = distribution("playwright")
                 matcher_source = installed.locate_file("playwright/_impl/assertions.py")
                 error_source = installed.locate_file("playwright/_impl/_assertions.py")
@@ -491,7 +505,7 @@ class NativeRunner:
             observed = replace(
                 observed,
                 activation=Activation.ACTIVATED
-                if reached and delivered
+                if reached and delivered and locators_verified
                 else Activation.UNKNOWN,
             )
         if mutation_enabled and observed.attribution is Attribution.TARGET_ASSERTION:
@@ -519,6 +533,7 @@ class NativeRunner:
                 "activation": observed.activation,
                 "exit": observed.exit_code,
                 "browser": browser if delivered else None,
+                **({"locators_verified": locators_verified} if locator_trial else {}),
                 "edit": (
                     {
                         "member": edit.target.member,
