@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2
+
+- Discover Playwright visibility and count inversions and explicitly allowed assertion locator replacements. Allow discovery without Gauge step removals.
+- Swap two configured HTTP JSON array items or replace a scalar with an allowed string or boolean of the same type. Verify the rendered change before scoring.
+- Replace a selected Gauge argument by index while confirming its original value. [Operator example](examples/operators/discovery.toml)
+
 ## 0.3.1
 
 - Preserve Gauge specification and scenario tags, including indented continuations, and descriptions when generating variants. Discovery targets executable steps after setup.

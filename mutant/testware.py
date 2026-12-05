@@ -17,6 +17,7 @@ class Operator(StrEnum):
     GAUGE_ARGUMENT = "gauge.arg.replace"
     PLAYWRIGHT_REMOVE = "python.pw.action.remove"
     PLAYWRIGHT_INVERT = "python.pw.assert.invert"
+    PLAYWRIGHT_LOCATOR = "python.pw.assert.locator.replace"
 
 
 class UnsupportedTestware(ValueError):
@@ -30,6 +31,8 @@ class Target:
     scope: str
     site: str
     replacement: str | None = None
+    argument: int | None = None
+    original: str | None = None
 
 
 @dataclass(frozen=True)
@@ -46,9 +49,10 @@ class Plan:
 
     @property
     def id(self) -> str:
-        return canonical_id(
-            [1, asdict(self.target), self.before, self.after, self.start, self.end]
-        )
+        target = asdict(self.target)
+        if self.target.argument is None:
+            del target["argument"], target["original"]
+        return canonical_id([1, target, self.before, self.after, self.start, self.end])
 
 
 def _hash(body: bytes) -> str:
@@ -87,12 +91,16 @@ def _gauge_arguments(step: str) -> list[re.Match[str]]:
     return arguments
 
 
-def gauge_argument(step: str) -> tuple[int, int, str]:
-    """Return the content span and Gauge value of an unambiguous single argument."""
+def gauge_argument(step: str, index: int | None = None) -> tuple[int, int, str]:
+    """Return the content span and Gauge value of the selected argument."""
     arguments = _gauge_arguments(step)
-    if len(arguments) != 1:
-        raise UnsupportedTestware("Gauge replacement requires one literal argument")
-    (argument,) = arguments
+    if index is None:
+        if len(arguments) != 1:
+            raise UnsupportedTestware("Gauge replacement requires one literal argument")
+        index = 0
+    if type(index) is not int or not 0 <= index < len(arguments):
+        raise UnsupportedTestware("Gauge argument index is outside the selected step")
+    argument = arguments[index]
     value = _GAUGE_ESCAPE.sub(
         lambda match: _ESCAPED_TEXT.get(match[1], match[1]), argument[1]
     )
@@ -201,7 +209,9 @@ def _gauge_edit(source: str, target: Target) -> tuple[int, int, int, bytes, int]
         if len(steps) == 1:
             raise UnsupportedTestware("Gauge deletion would leave an empty scenario")
         return line, offset, offset + len(raw.encode()), b"", heading
-    first, last, original = gauge_argument(step)
+    first, last, original = gauge_argument(step, target.argument)
+    if target.argument is not None and target.original != original:
+        raise UnsupportedTestware("Gauge argument disagrees with the declared original")
     replacement = target.replacement
     if (
         replacement is None
@@ -279,7 +289,27 @@ def _locator(node: ast.expr) -> str | None:
     return None
 
 
-_INVERSE = {"to_have_text": "not_to_have_text", "not_to_have_text": "to_have_text"}
+_TEXT_MATCHERS = {"to_have_text", "not_to_have_text"}
+_INVERSE = {
+    "to_have_text": "not_to_have_text",
+    "not_to_have_text": "to_have_text",
+    "to_be_visible": "not_to_be_visible",
+    "not_to_be_visible": "to_be_visible",
+    "to_have_count": "not_to_have_count",
+    "not_to_have_count": "to_have_count",
+}
+_ID_SELECTOR = re.compile(r"#[a-zA-Z][a-zA-Z0-9_-]{0,79}")
+
+
+def _matcher_arguments(method: str, args: list[ast.expr]) -> bool:
+    if method in {"to_be_visible", "not_to_be_visible"}:
+        return not args
+    if len(args) != 1 or not isinstance(args[0], ast.Constant):
+        return False
+    value = args[0].value
+    if method in _TEXT_MATCHERS:
+        return isinstance(value, str)
+    return type(value) is int and 0 <= value <= 2**53 - 1
 
 
 def _call_site(item: ast.stmt) -> tuple[Operator, str, ast.Attribute]:
@@ -305,9 +335,7 @@ def _call_site(item: ast.stmt) -> tuple[Operator, str, ast.Attribute]:
                         selector = _locator(receiver)
                         if (
                             method.attr in _INVERSE
-                            and len(args) == 1
-                            and isinstance(args[0], ast.Constant)
-                            and isinstance(args[0].value, str)
+                            and _matcher_arguments(method.attr, args)
                             and selector
                         ):
                             return Operator.PLAYWRIGHT_INVERT, selector, method
@@ -336,11 +364,24 @@ def _python_edit(source: str, target: Target) -> tuple[int, int, int, bytes, Non
     if not module.body:
         raise UnsupportedTestware("Empty Playwright source")
     body = _python_body(module, target.scope)
+    sites = [(item, *_call_site(item)) for item in body]
+    source_operator = target.operator
+    if target.operator is Operator.PLAYWRIGHT_LOCATOR:
+        source_operator = Operator.PLAYWRIGHT_INVERT
+        if (
+            any(operator is not source_operator for _, operator, _, _ in sites)
+            or target.replacement is None
+            or _ID_SELECTOR.fullmatch(target.site) is None
+            or _ID_SELECTOR.fullmatch(target.replacement) is None
+            or target.replacement == target.site
+        ):
+            raise UnsupportedTestware(
+                "Locator replacement requires distinct IDs in an assertion-only helper"
+            )
     matches = [
         (item, method)
-        for item in body
-        for operator, site, method in [_call_site(item)]
-        if (operator, site) == (target.operator, target.site)
+        for item, operator, site, method in sites
+        if (operator, site) == (source_operator, target.site)
     ]
     if len(matches) != 1:
         raise UnsupportedTestware("Playwright site must select one exact occurrence")
@@ -369,6 +410,22 @@ def _python_edit(source: str, target: Target) -> tuple[int, int, int, bytes, Non
                 "Playwright deletion would leave an empty function"
             )
         return line, offset, offset + len(raw), b"", None
+    if target.operator is Operator.PLAYWRIGHT_LOCATOR:
+        if method.attr not in _TEXT_MATCHERS:
+            raise UnsupportedTestware("Locator replacement requires a text assertion")
+        assertion = method.value
+        assert isinstance(assertion, ast.Call)
+        locator = assertion.args[0]
+        assert isinstance(locator, ast.Call)
+        literal = locator.args[0]
+        assert literal.end_col_offset is not None and target.replacement is not None
+        return (
+            line,
+            offset + literal.col_offset,
+            offset + literal.end_col_offset,
+            f'"{target.replacement}"'.encode(),
+            None,
+        )
     end = offset + method.end_col_offset
     name = method.attr.encode()
     start = end - len(name)
@@ -399,9 +456,21 @@ def plan(target: Target, source: bytes) -> Plan:
     if not isinstance(target.operator, Operator):
         raise UnsupportedTestware("Unknown operator")
     gauge = target.operator in {Operator.GAUGE_REMOVE, Operator.GAUGE_ARGUMENT}
-    if not target.member.endswith(".spec" if gauge else ".py") or (
-        target.replacement is not None
-        and target.operator is not Operator.GAUGE_ARGUMENT
+    if (
+        not target.member.endswith(".spec" if gauge else ".py")
+        or (
+            target.replacement is not None
+            and target.operator
+            not in {Operator.GAUGE_ARGUMENT, Operator.PLAYWRIGHT_LOCATOR}
+        )
+        or (
+            (target.argument is not None or target.original is not None)
+            and (
+                target.operator is not Operator.GAUGE_ARGUMENT
+                or type(target.argument) is not int
+                or not isinstance(target.original, str)
+            )
+        )
     ):
         raise UnsupportedTestware("Invalid source type, size or replacement")
     try:

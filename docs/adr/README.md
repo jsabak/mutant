@@ -21,3 +21,4 @@ Accepted records encode explicit owner constraints or methodological invariants 
 | [ADR-0015](ADR-0015-testware-discovery.md) | Accepted | Offline discovery of bounded Gauge and Playwright testware mutations |
 | [ADR-0016](ADR-0016-behavior-discovery.md) | Accepted | Offline expansion of allowlisted HTTP and NiceGUI response mutations |
 | [ADR-0017](ADR-0017-spec-folder-discovery.md) | Accepted | File-qualified Gauge discovery across a bounded spec tree |
+| [ADR-0018](ADR-0018-bounded-mutation-operators.md) | Accepted | Typed HTTP observations and bounded Gauge and Playwright targets |

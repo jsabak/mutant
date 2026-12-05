@@ -15,7 +15,7 @@ from .checkout_evidence import Selection
 from .extensions import OperatorRegistry
 from .gauge_runner import GETGAUGE_VERSION
 from .identity import canonical_id
-from .probe import HTTP_REPLACE, Probe, fixture_path, strict_object
+from .probe import HTTP_OPERATORS, Probe, fixture_path, strict_object
 from .report import MAX_PLANNED, Entry, Family
 from .testware import (
     Operator,
@@ -103,8 +103,7 @@ class Trial:
             self.spec,
             self.selection,
             self.probe.field,
-            self.probe.original,
-            self.probe.changed,
+            canonical_id([self.probe.original, self.probe.changed]),
         )
 
 
@@ -135,7 +134,7 @@ class Project:
         experiments = []
         for trial in self.trials:
             edit = trial.edit
-            row: dict[str, str | int | None] = {
+            row: dict[str, Any] = {
                 "id": trial.row.id,
                 "family": trial.row.family,
                 "operator": trial.row.operator,
@@ -149,12 +148,17 @@ class Project:
                 row.update(
                     member=edit.target.member, line=edit.line, scope=edit.target.scope
                 )
-            if self.discovery_skips is not None and trial.row.operator == HTTP_REPLACE:
+            if (
+                self.discovery_skips is not None
+                and trial.row.operator in HTTP_OPERATORS
+            ):
                 row.update(
                     field=trial.probe.field,
                     original=trial.probe.original,
                     replacement=trial.probe.changed,
                 )
+                if trial.probe.display is not None:
+                    row["display"] = trial.probe.display
             experiments.append(row)
         result = {
             "schema_version": 1,
@@ -211,8 +215,8 @@ def _trial(
     edit = None
     unsupported = None
     common = {"scenario", "operator", "probe", "oracle"}
-    if operator == HTTP_REPLACE:
-        if oracle is None or declaration.keys() - common:
+    if operator in HTTP_OPERATORS:
+        if oracle is None or declaration.keys() - common or operator != probe.operator:
             raise ValueError(
                 "A behavior intervention needs one explicit assertion relationship"
             )
@@ -223,10 +227,23 @@ def _trial(
         builtin = Operator.GAUGE_ARGUMENT if registered else Operator(operator)
         gauge = builtin in {Operator.GAUGE_REMOVE, Operator.GAUGE_ARGUMENT}
         family = Family.SPEC if gauge else Family.TEST_CODE
+        argument_fields = (
+            {"argument", "original"}
+            if builtin is Operator.GAUGE_ARGUMENT and not registered
+            else set()
+        )
         if declaration.keys() - (
-            common | {"member", "scope", "site", "replacement"}
+            common | {"member", "scope", "site", "replacement"} | argument_fields
         ) or (
-            (gauge and (member != spec or declaration["scope"] != scenario))
+            ("argument" in declaration) != ("original" in declaration)
+            or (
+                "argument" in declaration
+                and (
+                    type(declaration["argument"]) is not int
+                    or not isinstance(declaration["original"], str)
+                )
+            )
+            or (gauge and (member != spec or declaration["scope"] != scenario))
             or (not gauge and re.fullmatch(STEP_PATTERN, member) is None)
             or member not in files
         ):
@@ -245,6 +262,8 @@ def _trial(
                     declaration["scope"],
                     declaration["site"],
                     declaration.get("replacement"),
+                    declaration.get("argument"),
+                    declaration.get("original"),
                 )
             edit = plan(target, files[member])
         except UnsupportedTestware as error:
@@ -277,25 +296,63 @@ def _http_declarations(settings: Any, *, folder: bool) -> list[dict[str, Any]]:
         raise ValueError("Declare a bounded list of HTTP discovery targets")
     experiments: list[dict[str, Any]] = []
     for target in settings:
-        if not isinstance(target, dict) or target.keys() != {
+        required = {
             "scenario",
             "field",
             "locator",
             "original",
-            "values",
             "oracle",
-        } | ({"spec"} if folder else set()):
+        } | ({"spec"} if folder else set())
+        if (
+            not isinstance(target, dict)
+            or not required <= target.keys()
+            or target.keys() - (required | {"values", "swap", "display"})
+            or ("values" in target) == ("swap" in target)
+        ):
             raise ValueError(
                 "Declare one HTTP field, scenario, allowed values and oracle"
             )
-        values = target["values"]
-        if (
-            not isinstance(values, list)
-            or not 1 <= len(values) <= MAX_PLANNED - len(experiments)
-            or any(type(value) is not int for value in values)
-            or len(set(values)) != len(values)
+        original = target["original"]
+        if "swap" in target:
+            swap = target["swap"]
+            if (
+                not isinstance(original, list)
+                or not isinstance(swap, list)
+                or len(swap) != 2
+                or any(
+                    type(index) is not int or not 0 <= index < len(original)
+                    for index in swap
+                )
+            ):
+                raise ValueError(
+                    "An HTTP array swap requires two valid zero-based indices"
+                )
+            left, right = swap
+            changed = original.copy()
+            changed[left], changed[right] = changed[right], changed[left]
+            values = [changed]
+        else:
+            values = target["values"]
+            if (
+                not isinstance(values, list)
+                or type(original) not in {int, str, bool}
+                or any(type(value) is not type(original) for value in values)
+                or len(set(values)) != len(values)
+            ):
+                raise ValueError(
+                    "HTTP discovery values must be distinct integers, strings, or booleans matching the original type"
+                )
+        if not 1 <= len(values) <= MAX_PLANNED - len(experiments):
+            raise ValueError(
+                "HTTP discovery values must be a nonempty bounded list of distinct integers, strings, or booleans"
+            )
+        display = target.get("display")
+        if display is not None and (
+            not isinstance(display, list) or len(display) != len(values) + 1
         ):
-            raise ValueError("HTTP discovery values must be bounded, distinct integers")
+            raise ValueError(
+                "List baseline rendered text and one observation per HTTP alternative"
+            )
         oracle = target["oracle"]
         if (
             not isinstance(oracle, dict)
@@ -305,18 +362,23 @@ def _http_declarations(settings: Any, *, folder: bool) -> list[dict[str, Any]]:
             raise ValueError("HTTP discovery needs an exact oracle failure message")
         declared_oracle = Oracle(**oracle)
         probe = {key: target[key] for key in ("field", "locator", "original")}
-        for value in values:
-            Probe(**probe, changed=value)
+        for index, value in enumerate(values, 1):
+            selected_probe = {**probe, "changed": value}
+            if display is not None:
+                selected_probe["display"] = [display[0], display[index]]
+            observation = Probe(**selected_probe)
             selected = replace(
                 declared_oracle,
-                failure=declared_oracle.failure.replace("{changed}", str(value)),
+                failure=declared_oracle.failure.replace(
+                    "{changed}", str(observation.observation(True))
+                ),
             )
             experiments.append(
                 {
                     **({"spec": target["spec"]} if folder else {}),
                     "scenario": target["scenario"],
-                    "operator": HTTP_REPLACE,
-                    "probe": {**probe, "changed": value},
+                    "operator": observation.operator,
+                    "probe": selected_probe,
                     "oracle": {**oracle, "failure": selected.failure},
                 }
             )
@@ -335,12 +397,29 @@ def _discover(
         "probe",
         "playwright",
         "http",
+        "gauge_steps",
+        "gauge",
+        "locators",
     }:
         raise ValueError(
             "Discovery needs a [discovery] table with a fixture probe or HTTP targets"
         )
     probe = settings.get("probe")
     helpers = settings.get("playwright", [])
+    gauge_steps_enabled = settings.get("gauge_steps", True)
+    if type(gauge_steps_enabled) is not bool:
+        raise ValueError("Discovery gauge_steps must be a boolean")
+    configured = (
+        (Operator.GAUGE_ARGUMENT, settings.get("gauge", [])),
+        (Operator.PLAYWRIGHT_LOCATOR, settings.get("locators", [])),
+    )
+    if any(
+        not isinstance(items, list) or len(items) > MAX_PLANNED
+        for _, items in configured
+    ):
+        raise ValueError(
+            "Discovery needs bounded lists of configured Gauge arguments and Playwright locators"
+        )
     if not isinstance(helpers, list) or len(helpers) > MAX_PLANNED:
         raise ValueError("Discovery needs a bounded list of Playwright helpers")
     by_spec: dict[str, dict[str, tuple[str, ...]]] = {}
@@ -372,7 +451,7 @@ def _discover(
         experiments.append((spec, declaration))
     skipped: list[dict[str, str]] = []
     if probe is None:
-        if helpers or not experiments:
+        if helpers or any(items for _, items in configured) or not experiments:
             raise ValueError(
                 "Discovery needs a fixture probe for testware or at least one HTTP target"
             )
@@ -417,19 +496,70 @@ def _discover(
             for site in sites
         )
 
-    for spec, scenarios in by_spec.items():
-        for scenario, scenario_steps in scenarios.items():
-            unique = len(scenario_steps) == len(set(scenario_steps))
-            collect(
-                spec,
-                scenario,
-                Operator.GAUGE_REMOVE,
-                spec,
-                scenario,
-                scenario_steps[1:] if unique else (),
-                "The first step is reserved for setup"
-                if unique
-                else "The scenario has duplicate step text",
+    if gauge_steps_enabled:
+        for spec, scenarios in by_spec.items():
+            for scenario, scenario_steps in scenarios.items():
+                unique = len(scenario_steps) == len(set(scenario_steps))
+                collect(
+                    spec,
+                    scenario,
+                    Operator.GAUGE_REMOVE,
+                    spec,
+                    scenario,
+                    scenario_steps[1:] if unique else (),
+                    "The first step is reserved for setup"
+                    if unique
+                    else "The scenario has duplicate step text",
+                )
+
+    for operator, items in configured:
+        gauge = operator is Operator.GAUGE_ARGUMENT
+        keys = (
+            {"scenario", "site", "values"}
+            | ({"argument", "original"} if gauge else {"member", "scope"})
+            | ({"spec"} if folder else set())
+        )
+        for item in items:
+            if (
+                not isinstance(item, dict)
+                or not keys <= item.keys()
+                or item.keys() - (keys | ({"oracle"} if gauge else set()))
+            ):
+                raise ValueError(
+                    "Invalid configured Gauge argument or Playwright locator target"
+                )
+            spec = selected_spec(item)
+            values = item["values"]
+            if (
+                not isinstance(values, list)
+                or not 1 <= len(values) <= MAX_PLANNED - len(experiments) - len(skipped)
+                or not all(isinstance(value, str) for value in values)
+                or len(set(values)) != len(values)
+                or not isinstance(item["site"], str)
+                or not isinstance(item["scenario"], str)
+                or item["scenario"] not in by_spec[spec]
+            ):
+                raise ValueError(
+                    "Configured testware replacements need one known scenario and distinct, bounded string alternatives"
+                )
+            declaration = {
+                key: value
+                for key, value in item.items()
+                if key not in {"spec", "values"}
+            }
+            if gauge:
+                declaration.update(member=spec, scope=item["scenario"])
+            experiments.extend(
+                (
+                    spec,
+                    {
+                        **declaration,
+                        "operator": operator,
+                        "probe": probe,
+                        "replacement": value,
+                    },
+                )
+                for value in values
             )
 
     bindings: set[tuple[str, str, str, str]] = set()

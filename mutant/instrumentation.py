@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import TimeoutError as BrowserTimeout
 
 from .browser_boundary import (
     DOCUMENT_HEADERS,
@@ -26,6 +27,7 @@ BROWSER_FILE = "mutant-browser.json"
 STEPS_FILE = "mutant-steps.jsonl"
 ENTERED_FILE = "mutant-helper-entered"
 RETURNED_FILE = "mutant-helper-returned"
+LOCATORS_FILE = "mutant-locators-verified"
 MARKER = b"1\n"
 
 
@@ -43,12 +45,14 @@ def observed_page(browser: Browser) -> Iterator[Page]:
     html = read_member(root, HTML_FILE, limit=MAX_BODY)
     original = read_member(root, API_FILE, limit=MAX_BODY)
     changed = probe.replacement(original) if enabled else original
-    expected_total = probe.changed if enabled else probe.original
+    expected = probe.observation(enabled)
     api_url = origin + api_path
     expected_headers: dict[str, str] = {}
     seen: set[str] = set()
+    preexisting = False
 
     def handle(route: Route) -> None:
+        nonlocal preexisting
         request = route.request
         url = request.url
         if (
@@ -79,6 +83,15 @@ def observed_page(browser: Browser) -> Iterator[Page]:
         if document:
             route.fulfill(response=response)
             return
+        if enabled:
+            prior = page.locator(probe.locator).all_inner_texts()
+            if any(
+                (text.strip() if type(expected) is int else text) == str(expected)
+                for text in prior
+            ):
+                preexisting = True
+                route.abort()
+                return
         expected_headers.update(response.headers)
         expected_headers["content-length"] = str(len(changed))
         route.fulfill(response=response, headers=expected_headers, body=changed)
@@ -90,8 +103,15 @@ def observed_page(browser: Browser) -> Iterator[Page]:
         page = context.new_page()
         page.set_default_timeout(5_000)
         context.route("**/*", handle)
-        with page.expect_response(api_url, timeout=5_000) as captured:
-            page.goto(origin)
+        try:
+            with page.expect_response(api_url, timeout=5_000) as captured:
+                page.goto(origin)
+        except BrowserTimeout as error:
+            if preexisting:
+                raise ValueError(
+                    "The replacement was already rendered before response delivery"
+                ) from error
+            raise
         response = captured.value
         delivered = response.body()
         if response.all_headers() != expected_headers or seen != {
@@ -101,11 +121,12 @@ def observed_page(browser: Browser) -> Iterator[Page]:
             raise ValueError("Browser delivery was not corroborated")
         validate_body(delivered, changed)
         locator = page.locator(probe.locator)
-        expect(locator).to_have_text(str(expected_total), timeout=4_000)
+        expect(locator).to_have_text(str(expected), timeout=4_000)
+        shown = locator.inner_text()
         evidence = {
             "upstream_sha256": hashlib.sha256(original).hexdigest(),
             "delivered_sha256": hashlib.sha256(delivered).hexdigest(),
-            "observed": int(locator.inner_text()),
+            "observed": int(shown) if type(expected) is int else shown,
             "chromium": browser.version,
             "apply": enabled,
         }
@@ -164,8 +185,18 @@ def run_playwright_helper(helper: Callable[[Page], None], page: Page) -> None:
         raise RuntimeError(
             "The selected Playwright helper was loaded outside the run workspace"
         )
+    selectors = settings.get("locators", [])
+    if any(page.locator(selector).count() != 1 for selector in selectors):
+        raise RuntimeError("Both original and replacement locators must match once")
     with (root / ENTERED_FILE).open("xb") as entered:
         entered.write(MARKER)
-    helper(page)
+    try:
+        helper(page)
+    finally:
+        if selectors and all(
+            page.locator(selector).count() == 1 for selector in selectors
+        ):
+            with (root / LOCATORS_FILE).open("xb") as verified:
+                verified.write(MARKER)
     with (root / RETURNED_FILE).open("xb") as returned:
         returned.write(MARKER)

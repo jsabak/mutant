@@ -48,6 +48,57 @@ CATALOG_STEPS = (
 
 
 class TestwarePlanTests(unittest.TestCase):
+    def test_replacement_checks_index_and_changes_only_the_selected_literal(
+        self,
+    ) -> None:
+        step = 'Set region "Łódź" and delivery "Courier"'
+        source = f"# Catalog\r\n## Selected\r\n* Setup\r\n* {step}\r\n".encode()
+        target = replace(
+            ARGUMENT, site=step, replacement="Pickup", argument=1, original="Courier"
+        )
+        edit = plan(target, source)
+        self.assertEqual(edit.start, source.index(b"Courier"))
+        self.assertEqual(apply(edit, source), source.replace(b"Courier", b"Pickup", 1))
+        for invalid in (
+            replace(target, argument=-1),
+            replace(target, argument=2),
+            replace(target, original="Pickup"),
+            replace(target, original=None),
+            replace(target, argument=None),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(UnsupportedTestware):
+                plan(invalid, source)
+
+    def test_visibility_count_and_locator_edits_preserve_unselected_bytes(self) -> None:
+        source = b'from playwright.sync_api import Page, expect\r\n\r\ndef run(page: Page) -> None:\r\n    expect(page.locator("#x")).to_be_visible(timeout=500)\r\n    expect(page.locator("li")).to_have_count(2)\r\n    expect(page.locator("#label")).to_have_text("open")\r\n'
+        for site, matcher in (("#x", b"to_be_visible"), ("li", b"to_have_count")):
+            target = replace(ASSERTION, site=site)
+            changed = apply(plan(target, source), source)
+            self.assertEqual(changed, source.replace(matcher, b"not_" + matcher, 1))
+            self.assertEqual(apply(plan(target, changed), changed), source)
+        target = replace(
+            ASSERTION,
+            operator=Operator.PLAYWRIGHT_LOCATOR,
+            site="#label",
+            replacement="#other",
+        )
+        self.assertEqual(
+            apply(plan(target, source), source),
+            source.replace(b'"#label"', b'"#other"', 1),
+        )
+        for invalid in (
+            replace(target, replacement="#label"),
+            replace(target, replacement="div"),
+            replace(target, site="#x"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(UnsupportedTestware):
+                plan(invalid, source)
+        with self.assertRaises(UnsupportedTestware):
+            plan(
+                replace(ASSERTION, site="li"),
+                source.replace(b"count(2)", b"count(True)"),
+            )
+
     def test_gauge_metadata_and_static_arguments_preserve_utf8_bytes(self) -> None:
         head = (
             "# Cátalog\nTags: smoke,\n  catalog, quality\n\n"

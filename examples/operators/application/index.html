@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Synthetic catalog</title>
+<h1>Synthetic catalog</h1>
+<p>Stock <span id="stock"></span></p>
+<p>Reorder point <span id="reorder">3</span></p>
+<p>Status <span id="status"></span></p>
+<p>Download <span id="download"></span></p>
+<p id="order"></p>
+<ul id="products"></ul>
+<script>
+fetch("/api/catalog").then(response => response.json()).then(data => {
+  document.getElementById("stock").textContent = data.stock;
+  document.getElementById("status").textContent = data.status;
+  document.getElementById("download").textContent = data.canDownload ? "Available" : "Unavailable";
+  document.getElementById("order").textContent = data.products.map(product => product.name).join(", ");
+  for (const product of data.products) {
+    const item = document.createElement("li");
+    item.textContent = product.name;
+    document.getElementById("products").append(item);
+  }
+});
+</script>

@@ -1,6 +1,6 @@
 # Project state — living handoff
 
-**Status:** M0 through M4 are complete. Version `0.3.1` improves Gauge parsing and preserves tags, descriptions, and static argument boundaries through discovery, execution, and replay. [GitHub releases](https://github.com/jsabak/mutant/releases) · [Changelog](CHANGELOG.md)
+**Status:** M0 through M4 are complete. The `0.3.2` release candidate adds Playwright assertions and locator replacement, typed HTTP replacements and array swaps, and indexed Gauge argument replacement. [GitHub releases](https://github.com/jsabak/mutant/releases) · [Changelog](CHANGELOG.md)
 
 **Product name:** MUTANT — MUTANT Uncovers Testware Assumptions Nobody Tested. Primary brand color: `#D17000`. The owner selected `mutant`, Apache-2.0 and the public GitHub repository `jsabak/mutant`. The source release includes both [mascot variants](assets/branding/README.md).
 
@@ -16,11 +16,13 @@ ADR-0001 (scope), ADR-0002 (immutable SUT / incoming browser observations), ADR-
 
 `plan --discover` generates Gauge step removals and Playwright text assertion inversions from the selected spec and instrumented helper bindings. The inventory fixture supplies an independent five-case oracle. [Decision](docs/adr/ADR-0015-testware-discovery.md) · [Verification](evidence/discovery.md)
 
-Behavior discovery expands allowlisted HTTP integer replacements and NiceGUI label text alternatives. The CLI plans each adapter offline, and the inventory and NiceGUI runners verify the regenerated plan before execution. [Decision](docs/adr/ADR-0016-behavior-discovery.md) · [Verification](evidence/behavior-discovery.md)
+Behavior discovery expands allowlisted HTTP replacements and NiceGUI label text alternatives. The CLI plans each adapter offline, and the inventory and NiceGUI runners verify the regenerated plan before execution. [Decision](docs/adr/ADR-0016-behavior-discovery.md) · [Verification](evidence/behavior-discovery.md)
+
+The operator fixture exercises typed HTTP values and array swaps, Playwright visibility and count inversions and locator replacement, and indexed Gauge argument selection. A campaign can omit Gauge step removal independently of the configured targets. [Decision](docs/adr/ADR-0018-bounded-mutation-operators.md) · [Example](examples/operators/discovery.toml) · [Verification](evidence/mutation-operators.md)
 
 `plan --discover` supports one bounded Gauge spec subtree per campaign. The multi-spec inventory example covers file-qualified Gauge, Playwright and HTTP trials. [Decision](docs/adr/ADR-0017-spec-folder-discovery.md) · [Verification](evidence/spec-folder-discovery.md)
 
-The Gauge parser accepts spec and scenario tags, plain descriptions, and Gauge static argument syntax in discovery, execution and replay. Declared replacement still requires exactly one argument with an allowed replacement value. [Consumer guide](docs/CONSUMER.md#discover-testware-mutations) · [Verification](evidence/gauge-static-syntax.md)
+The Gauge parser accepts spec and scenario tags, plain descriptions, and Gauge static argument syntax in discovery, execution and replay. A single-argument declaration can infer its target. A multi-argument declaration supplies an index and expected original. [Consumer guide](docs/CONSUMER.md#discover-testware-mutations) · [Verification](evidence/gauge-static-syntax.md)
 
 ### Optional NiceGUI adapter, 2026-12-02
 

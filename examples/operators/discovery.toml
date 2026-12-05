@@ -1,0 +1,70 @@
+schema_version = 1
+spec = "specs/catalog.spec"
+steps = ["step_impl/__init__.py", "step_impl/catalog.py", "step_impl/checks.py", "step_impl/stock.py"]
+
+[application]
+html = "application/index.html"
+response = "application/catalog.json"
+path = "/api/catalog"
+
+[limits]
+seconds = 360
+max_mutants = 12
+experiment_seconds = 60
+
+[discovery]
+gauge_steps = false
+probe = { field = "stock", locator = "#stock", original = 7, changed = 12 }
+playwright = [
+    { scenario = "Visibility and count", member = "step_impl/checks.py", scope = "check_catalog" },
+]
+
+[[discovery.locators]]
+scenario = "Stock label"
+member = "step_impl/stock.py"
+scope = "check_stock"
+site = "#stock"
+values = ["#reorder"]
+
+[[discovery.gauge]]
+scenario = "Delivery request"
+site = 'Choose country "Poland" and delivery method "Courier"'
+argument = 1
+original = "Courier"
+values = ["Pickup"]
+oracle = { step = 'Choose country "Poland" and delivery method "Courier"', member = "step_impl/catalog.py", function = "delivery", failure = "Expected courier delivery in Poland" }
+
+[[discovery.http]]
+scenario = "Product count"
+field = "products"
+locator = "#order"
+original = [{ name = "Basic", price = 10 }, { name = "Premium", price = 20 }]
+swap = [0, 1]
+display = ["Basic, Premium", "Premium, Basic"]
+oracle = { step = 'Two products are displayed', member = "step_impl/catalog.py", function = "product_count", failure = "Expected two products" }
+
+[[discovery.http]]
+scenario = "Product order"
+field = "products"
+locator = "#order"
+original = [{ name = "Basic", price = 10 }, { name = "Premium", price = 20 }]
+swap = [0, 1]
+display = ["Basic, Premium", "Premium, Basic"]
+oracle = { step = 'Products are ordered by price', member = "step_impl/catalog.py", function = "product_order", failure = "Expected ascending price order" }
+
+[[discovery.http]]
+scenario = "Approval status"
+field = "status"
+locator = "#status"
+original = "approved"
+values = ["pending"]
+oracle = { step = 'The request is approved', member = "step_impl/catalog.py", function = "approval", failure = "Expected approval" }
+
+[[discovery.http]]
+scenario = "Download availability"
+field = "canDownload"
+locator = "#download"
+original = true
+values = [false]
+display = ["Available", "Unavailable"]
+oracle = { step = 'The download is available', member = "step_impl/catalog.py", function = "download", failure = "Expected an available download" }

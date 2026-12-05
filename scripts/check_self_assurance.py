@@ -55,11 +55,12 @@ def check(output: Path) -> int:
             work / "mutant",
             ignore=shutil.ignore_patterns("__pycache__"),
         )
-        shutil.copytree(
-            ROOT / "examples/inventory",
-            work / "examples/inventory",
-            ignore=shutil.ignore_patterns("__pycache__"),
-        )
+        for fixture in ("inventory", "operators"):
+            shutil.copytree(
+                ROOT / "examples" / fixture,
+                work / "examples" / fixture,
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
         (work / "tests").mkdir()
         for name in PURE_TESTS:
             shutil.copyfile(ROOT / "tests" / name, work / "tests" / name)
