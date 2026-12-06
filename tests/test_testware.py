@@ -48,6 +48,121 @@ CATALOG_STEPS = (
 
 
 class TestwarePlanTests(unittest.TestCase):
+    def test_gauge_swaps_only_adjacent_action_bodies_after_setup(self) -> None:
+        first = '* Choose "Łódź"'
+        second = "* Calculate preview"
+        header = "# Booking\r\n## Selected\n* Setup\r\n"
+        target = replace(
+            REMOVE, operator=Operator.GAUGE_SWAP, site=first[2:], replacement=second[2:]
+        )
+        for final in ("", "\n", "\r\n"):
+            source = (header + first + "\r\n" + second + final).encode()
+            edit = plan(target, source)
+            expected = (header + second + "\r\n" + first + final).encode()
+            self.assertEqual(edit.line, 4)
+            self.assertEqual(edit.start, len(header.encode()))
+            self.assertEqual(edit.end, len(source) - len(final))
+            self.assertEqual(apply(edit, source), expected)
+            self.assertEqual(
+                gauge_selection(expected, "Selected")[1],
+                ("Setup", second[2:], first[2:]),
+            )
+        for invalid_source, invalid in (
+            (
+                header + first + "\r\n" + second,
+                replace(target, site="Setup", replacement=first[2:]),
+            ),
+            (header + first + "\r\nDescription\n" + second, target),
+            (header + first + "\n" + second + "\n" + second, target),
+            (header + second + "\n" + first, target),
+            (header + first + "\n" + second, replace(target, replacement="Missing")),
+        ):
+            with (
+                self.subTest(source=invalid_source, invalid=invalid),
+                self.assertRaises(UnsupportedTestware),
+            ):
+                plan(invalid, invalid_source.encode())
+
+    def test_playwright_fill_edit_preserves_options_and_binds_the_later_assertion(
+        self,
+    ) -> None:
+        header = b"from playwright.sync_api import Page, expect\r\n\r\ndef run(page: Page) -> None:\r\n"
+        call = b'    page.locator("#color").fill("blue", timeout=400)\r\n'
+        assertion = (
+            b'    expect(page.locator("#result")).to_have_text("Blue chair")\r\n'
+        )
+        source = header + call + assertion
+        target = replace(
+            ACTION,
+            operator=Operator.PLAYWRIGHT_INPUT,
+            site="#color",
+            original="blue",
+            replacement='Grünes "Licht"',
+        )
+        edit = plan(target, source)
+        self.assertEqual(edit.original, b'"blue"')
+        self.assertEqual(edit.assertion_line, 5)
+        self.assertIsNone(edit.scenario_line)
+        with self.assertRaisesRegex(UnsupportedTestware, "Unknown action"):
+            plan(replace(ASSERTION, site="#result"), source)
+        self.assertEqual(
+            apply(edit, source),
+            source.replace(b'"blue"', '"Grünes \\"Licht\\""'.encode(), 1),
+        )
+        for invalid in (
+            replace(target, original="stale"),
+            replace(target, replacement="blue"),
+            replace(target, replacement="a" * 161),
+            replace(target, replacement="two\nlines"),
+            replace(target, replacement=None),
+            replace(target, site="div"),
+            replace(target, argument=1),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(UnsupportedTestware):
+                plan(invalid, source)
+        for body in (
+            call,
+            assertion + call,
+            call + assertion + assertion,
+            call + assertion.replace(b"to_have_text", b"not_to_have_text"),
+            call.replace(b'"blue"', b"color") + assertion,
+            call.replace(b'"#color"', b'"div"') + assertion,
+            call + assertion.replace(b".to_have_text(", b".to_have_text(\n        "),
+        ):
+            with self.subTest(body=body), self.assertRaises(UnsupportedTestware):
+                plan(
+                    replace(target, site="div") if b'"div"' in body else target,
+                    header + body,
+                )
+
+    def test_playwright_weakening_is_a_single_matcher_edit(self) -> None:
+        header = b"from playwright.sync_api import Page, expect\n\ndef run(page: Page) -> None:\n"
+        call = (
+            b'    expect(page.locator("#status")).to_have_text("Booked", timeout=500)\n'
+        )
+        target = replace(
+            ASSERTION,
+            operator=Operator.PLAYWRIGHT_WEAKEN,
+            site="#status",
+            original="Booked",
+        )
+        source = header + call
+        edit = plan(target, source)
+        self.assertEqual(edit.original, b"to_have_text")
+        self.assertEqual(
+            apply(edit, source), source.replace(b"to_have_text", b"to_contain_text", 1)
+        )
+        for invalid in (
+            replace(target, original="stale"),
+            replace(target, replacement="other"),
+            replace(target, site="#other"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(UnsupportedTestware):
+                plan(invalid, source)
+        for body in (call + call, call.replace(b"to_have_text", b"not_to_have_text")):
+            with self.subTest(body=body), self.assertRaises(UnsupportedTestware):
+                plan(target, header + body)
+
     def test_replacement_checks_index_and_changes_only_the_selected_literal(
         self,
     ) -> None:

@@ -11,8 +11,10 @@ from .identity import canonical_id
 
 HTTP_REPLACE = "behavior.http.json.replace"
 HTTP_SWAP = "behavior.http.json.swap"
-HTTP_OPERATORS = {HTTP_REPLACE, HTTP_SWAP}
-JsonValue = int | str | bool | list[Any]
+HTTP_REMOVE = "behavior.http.json.remove"
+HTTP_REMOVE_ITEM = "behavior.http.json.array.remove"
+HTTP_OPERATORS = {HTTP_REPLACE, HTTP_SWAP, HTTP_REMOVE, HTTP_REMOVE_ITEM}
+JsonValue = int | str | bool | list[Any] | dict[str, Any]
 
 
 def fixture_path(path: str) -> str:
@@ -71,8 +73,9 @@ class Probe:
     field: str
     locator: str
     original: JsonValue
-    changed: JsonValue
+    changed: JsonValue | None
     display: list[str] | None = None
+    remove: bool | int | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -80,12 +83,15 @@ class Probe:
             or re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,63}", self.field) is None
             or not isinstance(self.locator, str)
             or re.fullmatch(r"#[a-zA-Z][a-zA-Z0-9_-]{0,79}", self.locator) is None
-            or type(self.original) is not type(self.changed)
         ):
             raise ValueError(
                 "Expected distinct safe integers or same-type JSON values, one top-level field and an ID locator"
             )
-        if isinstance(self.original, list) and isinstance(self.changed, list):
+        if self.remove is not None:
+            self._validate_removal()
+        elif type(self.original) is not type(self.changed):
+            raise ValueError("An HTTP replacement must preserve the JSON type")
+        elif isinstance(self.original, list) and isinstance(self.changed, list):
             self._validate_swap(self.original, self.changed)
             if self.display is None:
                 raise ValueError(
@@ -105,6 +111,31 @@ class Probe:
             or self.display[0] == self.display[1]
         ):
             raise ValueError("Expected two distinct bounded rendered text observations")
+
+    def _validate_removal(self) -> None:
+        if self.display is None:
+            raise ValueError("An HTTP removal requires two rendered observations")
+        if self.remove is True:
+            if self.changed is not None or not (
+                _supported_scalar(self.original)
+                or isinstance(self.original, (list, dict))
+            ):
+                raise ValueError("An HTTP field removal requires a declared original")
+            return
+        if (
+            type(self.remove) is not int
+            or not isinstance(self.original, list)
+            or not 1 <= len(self.original) <= 100
+            or not 0 <= self.remove < len(self.original)
+            or not isinstance(self.changed, list)
+            or canonical_id(self.changed)
+            != canonical_id(
+                self.original[: self.remove] + self.original[self.remove + 1 :]
+            )
+        ):
+            raise ValueError(
+                "An HTTP array removal requires one valid zero-based index"
+            )
 
     @staticmethod
     def _validate_swap(original: list[Any], changed: list[Any]) -> tuple[int, int]:
@@ -128,6 +159,10 @@ class Probe:
 
     @property
     def operator(self) -> str:
+        if self.remove is True:
+            return HTTP_REMOVE
+        if type(self.remove) is int:
+            return HTTP_REMOVE_ITEM
         return HTTP_SWAP if isinstance(self.original, list) else HTTP_REPLACE
 
     def observation(self, enabled: bool) -> int | str:
@@ -148,7 +183,11 @@ class Probe:
             raise ValueError(
                 "The fixture field disagrees with the declared original value"
             )
-        if isinstance(actual, list) and isinstance(self.changed, list):
+        if self.remove is True:
+            del content[self.field]
+        elif type(self.remove) is int and isinstance(actual, list):
+            del actual[self.remove]
+        elif isinstance(actual, list) and isinstance(self.changed, list):
             left, right = self._validate_swap(actual, self.changed)
             actual[left], actual[right] = actual[right], actual[left]
         else:

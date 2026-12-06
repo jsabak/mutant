@@ -224,7 +224,9 @@ class NativeRunner:
         if trial.unsupported:
             return _nodata(PlanValidity.UNSUPPORTED)
         edit = trial.edit
-        playwright = edit is not None and trial.row.family.value == "test_code"
+        playwright = edit is not None and (
+            trial.row.family.value == "test_code" or trial.row.comparison is not None
+        )
         helper = (
             (edit.target.member, edit.target.scope)
             if playwright and edit is not None
@@ -276,8 +278,10 @@ class NativeRunner:
         helper: tuple[str | None, str | None],
     ) -> Run | None:
         project = self.project
-        edit = trial.edit if variant else None
-        mutation_enabled = variant and trial.row.operator in HTTP_OPERATORS
+        edit = trial.applied_edit(variant)
+        mutation_enabled = variant and (
+            trial.row.operator in HTTP_OPERATORS or trial.row.comparison is not None
+        )
         target = trial.edit.target if trial.edit is not None else None
         locators = (
             [target.site, target.replacement]
@@ -397,7 +401,8 @@ class NativeRunner:
         helper: str | None,
     ) -> Run:
         selection = trial.mutant_selection if variant else trial.selection
-        edit = trial.edit if variant else None
+        site_edit = trial.edit if variant else None
+        edit = trial.applied_edit(variant)
         malformed = False
         try:
             browser = (
@@ -439,17 +444,21 @@ class NativeRunner:
             if not (variant and delivered and locators_verified):
                 return False
             frames = terminal_assertion_frames(message, stack)
-            if edit is not None and edit.target.operator in {
+            if site_edit is not None and site_edit.target.operator in {
                 Operator.PLAYWRIGHT_INVERT,
                 Operator.PLAYWRIGHT_LOCATOR,
+                Operator.PLAYWRIGHT_INPUT,
+                Operator.PLAYWRIGHT_WEAKEN,
             }:
+                target = site_edit.target
+                assertion_line = site_edit.assertion_line or site_edit.line
                 installed = distribution("playwright")
                 matcher_source = installed.locate_file("playwright/_impl/assertions.py")
                 error_source = installed.locate_file("playwright/_impl/_assertions.py")
                 return (
                     before == MARKER
                     and after is None
-                    and f'  File "{capture.workspace / edit.target.member}", line {edit.line}, in {edit.target.scope}'
+                    and f'  File "{capture.workspace / target.member}", line {assertion_line}, in {target.scope}'
                     in frames
                     and len(frames) >= 3
                     and frames[-2].startswith(f'  File "{matcher_source}", line ')
@@ -461,7 +470,7 @@ class NativeRunner:
             if oracle is None:
                 return False
             expected_step = oracle.step
-            if edit is not None:
+            if edit is not None and edit.target.operator is not Operator.GAUGE_SWAP:
                 if (
                     edit.target.operator is not Operator.GAUGE_ARGUMENT
                     or expected_step != edit.target.site
@@ -487,7 +496,7 @@ class NativeRunner:
             target_failure=failure,
             expected_reads=expected_reads,
         )
-        if edit is not None:
+        if site_edit is not None:
             reached = (
                 observed.outcome is RunOutcome.PASS
                 or observed.attribution is Attribution.TARGET_ASSERTION

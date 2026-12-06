@@ -127,7 +127,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "replay":
             if args.mutant not in planned:
                 raise ValueError("The requested mutant is absent from the current plan")
-            planned = {args.mutant: planned[args.mutant]}
+            selected = planned[args.mutant]
+            arm = selected.row.comparison
+            if arm is None:
+                planned = {args.mutant: selected}
+            else:
+                planned = {
+                    key: trial
+                    for key, trial in planned.items()
+                    if trial.row.comparison is not None
+                    and trial.row.comparison.id == arm.id
+                }
         output = _outside(project.root, args.output_dir)
         output.mkdir()
         try:
