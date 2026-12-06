@@ -3,6 +3,7 @@
 import ast
 import hashlib
 import io
+import json
 import re
 import tokenize
 from dataclasses import asdict, dataclass
@@ -15,9 +16,15 @@ from .workspace import SOURCE_LIMIT, relative_member
 class Operator(StrEnum):
     GAUGE_REMOVE = "gauge.step.remove"
     GAUGE_ARGUMENT = "gauge.arg.replace"
+    GAUGE_SWAP = "gauge.step.swap_adjacent"
     PLAYWRIGHT_REMOVE = "python.pw.action.remove"
     PLAYWRIGHT_INVERT = "python.pw.assert.invert"
     PLAYWRIGHT_LOCATOR = "python.pw.assert.locator.replace"
+    PLAYWRIGHT_INPUT = "python.pw.input.replace"
+    PLAYWRIGHT_WEAKEN = "python.pw.assert.weaken"
+
+
+GAUGE_OPERATORS = {Operator.GAUGE_REMOVE, Operator.GAUGE_ARGUMENT, Operator.GAUGE_SWAP}
 
 
 class UnsupportedTestware(ValueError):
@@ -46,11 +53,12 @@ class Plan:
     before: str
     after: str
     scenario_line: int | None
+    assertion_line: int | None = None
 
     @property
     def id(self) -> str:
         target = asdict(self.target)
-        if self.target.argument is None:
+        if self.target.argument is None and self.target.original is None:
             del target["argument"], target["original"]
         return canonical_id([1, target, self.before, self.after, self.start, self.end])
 
@@ -209,6 +217,35 @@ def _gauge_edit(source: str, target: Target) -> tuple[int, int, int, bytes, int]
         if len(steps) == 1:
             raise UnsupportedTestware("Gauge deletion would leave an empty scenario")
         return line, offset, offset + len(raw.encode()), b"", heading
+    if target.operator is Operator.GAUGE_SWAP:
+        index = steps.index(matches[0])
+        if index == 0 or index + 1 == len(steps):
+            raise UnsupportedTestware("Gauge swap needs two steps after setup")
+        next_line, next_offset, next_raw, next_step = steps[index + 1]
+        if (
+            next_line != line + 1
+            or next_step != target.replacement
+            or sum(candidate[3] == next_step for candidate in steps) != 1
+        ):
+            raise UnsupportedTestware(
+                "Gauge swap needs two distinct adjacent step lines"
+            )
+        first_body = raw.rstrip("\r\n")
+        second_body = next_raw.rstrip("\r\n")
+        separator = raw[len(first_body) :]
+        _check_gauge_line_size(len((second_body + separator).encode()), True, line)
+        _check_gauge_line_size(
+            len((first_body + next_raw[len(second_body) :]).encode()),
+            next_raw.endswith("\n"),
+            next_line,
+        )
+        return (
+            line,
+            offset,
+            next_offset + len(second_body.encode()),
+            (second_body + separator + first_body).encode(),
+            heading,
+        )
     first, last, original = gauge_argument(step, target.argument)
     if target.argument is not None and target.original != original:
         raise UnsupportedTestware("Gauge argument disagrees with the declared original")
@@ -312,7 +349,9 @@ def _matcher_arguments(method: str, args: list[ast.expr]) -> bool:
     return type(value) is int and 0 <= value <= 2**53 - 1
 
 
-def _call_site(item: ast.stmt) -> tuple[Operator, str, ast.Attribute]:
+def _call_site(
+    item: ast.stmt, *, allow_fill: bool = False
+) -> tuple[Operator, str, ast.Attribute]:
     match item:
         case ast.Expr(
             value=ast.Call(func=ast.Attribute() as method, args=args, keywords=kw)
@@ -328,6 +367,16 @@ def _call_site(item: ast.stmt) -> tuple[Operator, str, ast.Attribute]:
                     selector = _locator(method.value)
                     if selector:
                         return Operator.PLAYWRIGHT_REMOVE, selector, method
+                if (
+                    allow_fill
+                    and method.attr == "fill"
+                    and len(args) == 1
+                    and isinstance(args[0], ast.Constant)
+                    and isinstance(args[0].value, str)
+                ):
+                    selector = _locator(method.value)
+                    if selector:
+                        return Operator.PLAYWRIGHT_INPUT, selector, method
                 match method.value:
                     case ast.Call(
                         func=ast.Name(id="expect"), args=[receiver], keywords=[]
@@ -359,13 +408,37 @@ def playwright_assertions(source: bytes, scope: str) -> tuple[str, ...]:
     )
 
 
-def _python_edit(source: str, target: Target) -> tuple[int, int, int, bytes, None]:
+def _python_edit(
+    source: str, target: Target
+) -> tuple[int, int, int, bytes, int | None]:
     module = ast.parse(source)
     if not module.body:
         raise UnsupportedTestware("Empty Playwright source")
     body = _python_body(module, target.scope)
-    sites = [(item, *_call_site(item)) for item in body]
+    sites = [
+        (
+            item,
+            *_call_site(item, allow_fill=target.operator is Operator.PLAYWRIGHT_INPUT),
+        )
+        for item in body
+    ]
     source_operator = target.operator
+    if target.operator is Operator.PLAYWRIGHT_WEAKEN:
+        source_operator = Operator.PLAYWRIGHT_INVERT
+        if len(sites) != 1 or sites[0][3].attr != "to_have_text":
+            raise UnsupportedTestware(
+                "Assertion weakening needs a single exact text assertion"
+            )
+    if target.operator is Operator.PLAYWRIGHT_INPUT and (
+        len(sites) != 2
+        or sites[0][1] is not Operator.PLAYWRIGHT_INPUT
+        or sites[1][1] is not Operator.PLAYWRIGHT_INVERT
+        or sites[1][3].attr != "to_have_text"
+        or sites[1][0].lineno != sites[1][0].end_lineno
+    ):
+        raise UnsupportedTestware(
+            "Playwright input replacement needs one fill followed by one exact text assertion"
+        )
     if target.operator is Operator.PLAYWRIGHT_LOCATOR:
         source_operator = Operator.PLAYWRIGHT_INVERT
         if (
@@ -410,6 +483,34 @@ def _python_edit(source: str, target: Target) -> tuple[int, int, int, bytes, Non
                 "Playwright deletion would leave an empty function"
             )
         return line, offset, offset + len(raw), b"", None
+    if target.operator in {Operator.PLAYWRIGHT_INPUT, Operator.PLAYWRIGHT_WEAKEN}:
+        assert isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
+        literal = statement.value.args[0]
+        assert isinstance(literal, ast.Constant)
+        if literal.value != target.original:
+            raise UnsupportedTestware(
+                "Playwright literal disagrees with the declared original"
+            )
+        if target.operator is Operator.PLAYWRIGHT_INPUT:
+            replacement = target.replacement
+            if (
+                replacement is None
+                or replacement == literal.value
+                or len(replacement) > 160
+                or (replacement and not replacement.isprintable())
+                or literal.end_col_offset is None
+                or _ID_SELECTOR.fullmatch(target.site) is None
+            ):
+                raise UnsupportedTestware(
+                    "Playwright fill requires an ID and a distinct bounded text value"
+                )
+            return (
+                line,
+                offset + literal.col_offset,
+                offset + literal.end_col_offset,
+                json.dumps(replacement, ensure_ascii=False).encode(),
+                sites[1][0].lineno,
+            )
     if target.operator is Operator.PLAYWRIGHT_LOCATOR:
         if method.attr not in _TEXT_MATCHERS:
             raise UnsupportedTestware("Locator replacement requires a text assertion")
@@ -431,7 +532,12 @@ def _python_edit(source: str, target: Target) -> tuple[int, int, int, bytes, Non
     start = end - len(name)
     if source.encode()[start:end] != name:
         raise UnsupportedTestware("Unsupported Playwright matcher spelling")
-    return line, start, end, _INVERSE[method.attr].encode(), None
+    replacement = (
+        "to_contain_text"
+        if target.operator is Operator.PLAYWRIGHT_WEAKEN
+        else _INVERSE[method.attr]
+    )
+    return line, start, end, replacement.encode(), None
 
 
 def _decode(source: bytes, *, gauge: bool = False) -> str:
@@ -455,20 +561,40 @@ def plan(target: Target, source: bytes) -> Plan:
     relative_member(target.member)
     if not isinstance(target.operator, Operator):
         raise UnsupportedTestware("Unknown operator")
-    gauge = target.operator in {Operator.GAUGE_REMOVE, Operator.GAUGE_ARGUMENT}
+    gauge = target.operator in GAUGE_OPERATORS
     if (
         not target.member.endswith(".spec" if gauge else ".py")
         or (
             target.replacement is not None
             and target.operator
-            not in {Operator.GAUGE_ARGUMENT, Operator.PLAYWRIGHT_LOCATOR}
+            not in {
+                Operator.GAUGE_ARGUMENT,
+                Operator.GAUGE_SWAP,
+                Operator.PLAYWRIGHT_LOCATOR,
+                Operator.PLAYWRIGHT_INPUT,
+            }
         )
         or (
-            (target.argument is not None or target.original is not None)
+            target.argument is not None
             and (
                 target.operator is not Operator.GAUGE_ARGUMENT
                 or type(target.argument) is not int
-                or not isinstance(target.original, str)
+            )
+        )
+        or (
+            target.operator is Operator.GAUGE_ARGUMENT
+            and ((target.argument is None) != (target.original is None))
+        )
+        or (
+            target.original is not None
+            and (
+                not isinstance(target.original, str)
+                or target.operator
+                not in {
+                    Operator.GAUGE_ARGUMENT,
+                    Operator.PLAYWRIGHT_INPUT,
+                    Operator.PLAYWRIGHT_WEAKEN,
+                }
             )
         )
     ):
@@ -480,7 +606,7 @@ def plan(target: Target, source: bytes) -> Plan:
             and tokenize.detect_encoding(io.BytesIO(source).readline)[0] != "utf-8"
         ):
             raise UnsupportedTestware("Playwright source must declare UTF-8")
-        line, start, end, replacement, scenario_line = (
+        line, start, end, replacement, context_line = (
             _gauge_edit(decoded, target) if gauge else _python_edit(decoded, target)
         )
         changed = source[:start] + replacement + source[end:]
@@ -501,7 +627,8 @@ def plan(target: Target, source: bytes) -> Plan:
         replacement,
         _hash(source),
         _hash(changed),
-        scenario_line,
+        context_line if gauge else None,
+        context_line if target.operator is Operator.PLAYWRIGHT_INPUT else None,
     )
 
 

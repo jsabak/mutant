@@ -15,9 +15,10 @@ from .checkout_evidence import Selection
 from .extensions import OperatorRegistry
 from .gauge_runner import GETGAUGE_VERSION
 from .identity import canonical_id
-from .probe import HTTP_OPERATORS, Probe, fixture_path, strict_object
-from .report import MAX_PLANNED, Entry, Family
+from .probe import HTTP_OPERATORS, HTTP_REPLACE, Probe, fixture_path, strict_object
+from .report import MAX_PLANNED, ComparisonArm, Entry, Family, comparison_ids
 from .testware import (
+    GAUGE_OPERATORS,
     Operator,
     Plan,
     Target,
@@ -94,10 +95,17 @@ class Trial:
     unsupported: str | None
     spec: str
 
+    def applied_edit(self, variant: bool) -> Plan | None:
+        arm = self.row.comparison
+        edited = arm.weakened if arm is not None else variant
+        return self.edit if edited else None
+
     def intervention(self) -> tuple[object, ...]:
         if self.unsupported is not None:
             return (self.row.id,)
         if self.edit is not None:
+            if self.row.comparison is not None:
+                return (self.row.comparison.id, self.row.comparison.weakened)
             return (self.spec, self.selection, self.edit.target.member, self.edit.after)
         return (
             self.spec,
@@ -144,13 +152,15 @@ class Project:
             }
             if self.spec_dir is not None:
                 row["spec"] = trial.spec
+            if trial.row.comparison is not None:
+                arm = trial.row.comparison
+                row["comparison"] = {"id": arm.id, "weakened": arm.weakened}
             if self.discovery_skips is not None and edit is not None:
                 row.update(
                     member=edit.target.member, line=edit.line, scope=edit.target.scope
                 )
-            if (
-                self.discovery_skips is not None
-                and trial.row.operator in HTTP_OPERATORS
+            if self.discovery_skips is not None and (
+                trial.row.operator in HTTP_OPERATORS or trial.row.comparison is not None
             ):
                 row.update(
                     field=trial.probe.field,
@@ -159,6 +169,8 @@ class Project:
                 )
                 if trial.probe.display is not None:
                     row["display"] = trial.probe.display
+                if trial.probe.remove is not None:
+                    row["remove"] = trial.probe.remove
             experiments.append(row)
         result = {
             "schema_version": 1,
@@ -193,10 +205,27 @@ def _trial(
     api: str,
     fingerprint: str,
     extensions: OperatorRegistry,
+    *,
+    discover: bool,
 ) -> Trial:
     scenario = declaration["scenario"]
     operator = declaration["operator"]
-    probe = Probe(**declaration["probe"])
+    probe_settings = declaration["probe"]
+    if "remove" in probe_settings and "changed" not in probe_settings:
+        original = probe_settings["original"]
+        removal = probe_settings["remove"]
+        if removal is True:
+            changed = None
+        elif (
+            type(removal) is int
+            and isinstance(original, list)
+            and 0 <= removal < len(original)
+        ):
+            changed = original[:removal] + original[removal + 1 :]
+        else:
+            raise ValueError("Invalid declared HTTP removal")
+        probe_settings = {**probe_settings, "changed": changed}
+    probe = Probe(**probe_settings)
     probe.replacement(files[api])
     line, steps = gauge_selection(files[spec], scenario)
     if len(steps) != len(set(steps)):
@@ -215,6 +244,7 @@ def _trial(
     edit = None
     unsupported = None
     common = {"scenario", "operator", "probe", "oracle"}
+    paired = operator == Operator.PLAYWRIGHT_WEAKEN
     if operator in HTTP_OPERATORS:
         if oracle is None or declaration.keys() - common or operator != probe.operator:
             raise ValueError(
@@ -225,17 +255,22 @@ def _trial(
         member = declaration["member"]
         registered = operator in extensions.versions()
         builtin = Operator.GAUGE_ARGUMENT if registered else Operator(operator)
-        gauge = builtin in {Operator.GAUGE_REMOVE, Operator.GAUGE_ARGUMENT}
-        family = Family.SPEC if gauge else Family.TEST_CODE
+        gauge = builtin in GAUGE_OPERATORS
+        family = (
+            Family.BEHAVIOR if paired else Family.SPEC if gauge else Family.TEST_CODE
+        )
         argument_fields = (
             {"argument", "original"}
             if builtin is Operator.GAUGE_ARGUMENT and not registered
+            else {"original"}
+            if builtin is Operator.PLAYWRIGHT_INPUT
             else set()
         )
         if declaration.keys() - (
             common | {"member", "scope", "site", "replacement"} | argument_fields
         ) or (
-            ("argument" in declaration) != ("original" in declaration)
+            builtin is Operator.GAUGE_ARGUMENT
+            and (("argument" in declaration) != ("original" in declaration))
             or (
                 "argument" in declaration
                 and (
@@ -248,6 +283,25 @@ def _trial(
             or member not in files
         ):
             raise ValueError("The testware target is outside the selected source")
+        if paired and (
+            not discover
+            or oracle is not None
+            or probe.operator != HTTP_REPLACE
+            or not isinstance(probe.original, str)
+            or not isinstance(probe.changed, str)
+            or declaration["site"] != probe.locator
+        ):
+            raise ValueError(
+                "Pair one exact-text matcher with a string response fault on its locator"
+            )
+        if builtin is Operator.GAUGE_SWAP and (
+            oracle is None
+            or declaration["site"] not in steps
+            or steps.index(oracle.step) <= steps.index(declaration["site"]) + 1
+        ):
+            raise ValueError(
+                "Gauge step swap needs an oracle after the selected actions"
+            )
         try:
             if registered:
                 if "replacement" in declaration:
@@ -263,7 +317,9 @@ def _trial(
                     declaration["site"],
                     declaration.get("replacement"),
                     declaration.get("argument"),
-                    declaration.get("original"),
+                    str(probe.observation(False))
+                    if paired
+                    else declaration.get("original"),
                 )
             edit = plan(target, files[member])
         except UnsupportedTestware as error:
@@ -280,7 +336,14 @@ def _trial(
             mutant_selection = Selection(scenario, changed_line, changed_steps)
     identity = canonical_id([1, fingerprint, declaration, edit.id if edit else None])
     return Trial(
-        Entry(identity, family, operator, scenario, None),
+        Entry(
+            identity,
+            family,
+            operator,
+            scenario,
+            None,
+            ComparisonArm(comparison_ids(identity)[0], False) if paired else None,
+        ),
         selection,
         mutant_selection,
         probe,
@@ -306,14 +369,29 @@ def _http_declarations(settings: Any, *, folder: bool) -> list[dict[str, Any]]:
         if (
             not isinstance(target, dict)
             or not required <= target.keys()
-            or target.keys() - (required | {"values", "swap", "display"})
-            or ("values" in target) == ("swap" in target)
+            or target.keys() - (required | {"values", "swap", "remove", "display"})
+            or len(target.keys() & {"values", "swap", "remove"}) != 1
         ):
             raise ValueError(
                 "Declare one HTTP field, scenario, allowed values and oracle"
             )
         original = target["original"]
-        if "swap" in target:
+        values: list[Any]
+        if "remove" in target:
+            removal = target["remove"]
+            if removal is True:
+                values = [None]
+            elif (
+                type(removal) is int
+                and isinstance(original, list)
+                and 0 <= removal < len(original)
+            ):
+                values = [original[:removal] + original[removal + 1 :]]
+            else:
+                raise ValueError(
+                    "Use remove = true or one valid zero-based array index"
+                )
+        elif "swap" in target:
             swap = target["swap"]
             if (
                 not isinstance(original, list)
@@ -364,6 +442,8 @@ def _http_declarations(settings: Any, *, folder: bool) -> list[dict[str, Any]]:
         probe = {key: target[key] for key in ("field", "locator", "original")}
         for index, value in enumerate(values, 1):
             selected_probe = {**probe, "changed": value}
+            if "remove" in target:
+                selected_probe["remove"] = target["remove"]
             if display is not None:
                 selected_probe["display"] = [display[0], display[index]]
             observation = Probe(**selected_probe)
@@ -400,6 +480,9 @@ def _discover(
         "gauge_steps",
         "gauge",
         "locators",
+        "inputs",
+        "gauge_swaps",
+        "comparisons",
     }:
         raise ValueError(
             "Discovery needs a [discovery] table with a fixture probe or HTTP targets"
@@ -412,10 +495,13 @@ def _discover(
     configured = (
         (Operator.GAUGE_ARGUMENT, settings.get("gauge", [])),
         (Operator.PLAYWRIGHT_LOCATOR, settings.get("locators", [])),
+        (Operator.PLAYWRIGHT_INPUT, settings.get("inputs", [])),
     )
+    swaps = settings.get("gauge_swaps", [])
+    comparisons = settings.get("comparisons", [])
     if any(
         not isinstance(items, list) or len(items) > MAX_PLANNED
-        for _, items in configured
+        for items in (swaps, comparisons, *(items for _, items in configured))
     ):
         raise ValueError(
             "Discovery needs bounded lists of configured Gauge arguments and Playwright locators"
@@ -449,6 +535,35 @@ def _discover(
         spec = selected_spec(declaration)
         declaration.pop("spec", None)
         experiments.append((spec, declaration))
+    for operator, items, keys in (
+        (Operator.GAUGE_SWAP, swaps, {"next", "oracle"}),
+        (Operator.PLAYWRIGHT_WEAKEN, comparisons, {"member", "scope", "probe"}),
+    ):
+        required = keys | {"scenario", "site"} | ({"spec"} if folder else set())
+        for item in items:
+            if (
+                not isinstance(item, dict)
+                or item.keys() != required
+                or not isinstance(item["site"], str)
+                or not isinstance(item["scenario"], str)
+            ):
+                raise ValueError(f"Invalid discovery target for {operator}")
+            spec = selected_spec(item)
+            declaration = {key: value for key, value in item.items() if key != "spec"}
+            declaration["operator"] = operator
+            if operator is Operator.GAUGE_SWAP:
+                following = declaration.pop("next")
+                if probe is None or not isinstance(following, str):
+                    raise ValueError(
+                        "Gauge swaps require a fixture probe and two step texts"
+                    )
+                declaration.update(
+                    member=spec,
+                    scope=item["scenario"],
+                    replacement=following,
+                    probe=probe,
+                )
+            experiments.append((spec, declaration))
     skipped: list[dict[str, str]] = []
     if probe is None:
         if helpers or any(items for _, items in configured) or not experiments:
@@ -517,6 +632,7 @@ def _discover(
         keys = (
             {"scenario", "site", "values"}
             | ({"argument", "original"} if gauge else {"member", "scope"})
+            | ({"original"} if operator is Operator.PLAYWRIGHT_INPUT else set())
             | ({"spec"} if folder else set())
         )
         for item in items:
@@ -727,7 +843,15 @@ def load_project(
                 if spec_dir is not None
                 else fingerprint
             )
-            trial = _trial(item, files, spec, api_source, trial_fingerprint, extensions)
+            trial = _trial(
+                item,
+                files,
+                spec,
+                api_source,
+                trial_fingerprint,
+                extensions,
+                discover=discover,
+            )
             if discovery_skips is not None and trial.unsupported is not None:
                 discovery_skips.append(
                     {
@@ -741,6 +865,17 @@ def load_project(
                 )
             else:
                 planned.append(trial)
+                if trial.row.comparison is not None:
+                    row = replace(
+                        trial.row,
+                        id=comparison_ids(trial.row.id)[1],
+                        comparison=replace(trial.row.comparison, weakened=True),
+                    )
+                    planned.append(replace(trial, row=row))
+            if len(planned) + len(discovery_skips or ()) > MAX_PLANNED:
+                raise ValueError(
+                    "Discovery exceeds the plan limit, including comparison arms"
+                )
         if discovery_skips is not None and not planned:
             reasons = ", ".join(
                 dict.fromkeys(item["reason"] for item in discovery_skips)

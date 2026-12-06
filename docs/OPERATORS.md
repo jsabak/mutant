@@ -10,10 +10,12 @@ All operator IDs are versioned. Discovery emits a finite, deterministically orde
 | `python.pw.assert.invert` | PoC | Toggle supported Playwright expect matcher positive/negative | Explicit mapping, known import and sync call shape; no unsupported matchers or arbitrary negation. Prove target reached and failed. |
 | `behavior.http.json.replace` | PoC | Replace a typed scalar at JSON pointer in allowed inbound GET response | Exact allowlist + path + occurrence + content type + expected old value; changed response delivered to browser; no request change or server mutation. |
 | `gauge.step.duplicate` | MVP candidate | Duplicate an ordinary action | Safe synthetic reset and idempotence/side effects considered. Never run on a real target by default. |
-| `gauge.step.swap_adjacent` | MVP candidate | Swap two allowed adjacent action steps | Preserve structure, do not move assertions/setup blindly, explicit applicability. |
-| `python.pw.input.replace` | MVP candidate | Replace `fill`/recognized input argument | Explicit variant set, structural matching, correct binding; avoid real credentials or secret mutation. |
+| `gauge.step.swap_adjacent` | Implemented | Swap two explicitly selected adjacent action lines after setup | Preserve source bytes outside the selected pair. Require exact reversed execution order and a later oracle. |
+| `python.pw.input.replace` | Implemented | Replace a literal value in a local browser-only `fill` | Use an allowed alternative and a helper with one fill followed by one exact text assertion. |
 | `python.business.arg.replace` | MVP candidate | Change configured Python step/PO call argument | Declared target function and value type; no arbitrary call replacement. |
-| `behavior.http.json.remove` | MVP candidate | Remove an explicitly selected response field | Allowed JSON field, delivery and relevance; field absence may cause technical failure, not automatic detection. |
+| `behavior.http.json.remove` | Implemented | Remove one explicitly selected top-level response field | Verify the declared original value and the final rendered change. |
+| `behavior.http.json.array.remove` | Implemented | Remove one item from an allowed response array | Verify the original array and the zero-based index. Preserve the surviving items and their ordering. |
+| `python.pw.assert.weaken` | Implemented | Compare exact and substring assertions with one matched HTTP text fault | Both arms establish their own controls. Report the comparison outside regular operator rates. |
 | `python.assert.remove` | MVP extension | Remove one assertion for matched cross-experiment | No claim based on passing test alone; only paired behavioral results support necessity. |
 
 Do not implement every candidate just to increase scope. Choose the smallest additional operator set that passes real acceptance tests. HTTP status mutation, DOM changes, cookies/storage, WebSockets, concept mutation, broad inference, semantic domain packs and async support are deferred. Outbound mutations and SUT code mutations are prohibited in this project scope.

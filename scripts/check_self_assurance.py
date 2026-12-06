@@ -55,7 +55,7 @@ def check(output: Path) -> int:
             work / "mutant",
             ignore=shutil.ignore_patterns("__pycache__"),
         )
-        for fixture in ("inventory", "operators"):
+        for fixture in ("inventory", "operators", "next_operators"):
             shutil.copytree(
                 ROOT / "examples" / fixture,
                 work / "examples" / fixture,

@@ -1,6 +1,6 @@
 # Project state — living handoff
 
-**Status:** M0 through M4 are complete. The `0.3.2` release candidate adds Playwright assertions and locator replacement, typed HTTP replacements and array swaps, and indexed Gauge argument replacement. [GitHub releases](https://github.com/jsabak/mutant/releases) · [Changelog](CHANGELOG.md)
+**Status:** M0 through M4 are complete. Version `0.3.2` is published. Development adds response omissions, Playwright input replacement, Gauge action swaps, and paired comparisons of text assertion strength. [GitHub releases](https://github.com/jsabak/mutant/releases) · [Changelog](CHANGELOG.md)
 
 **Product name:** MUTANT — MUTANT Uncovers Testware Assumptions Nobody Tested. Primary brand color: `#D17000`. The owner selected `mutant`, Apache-2.0 and the public GitHub repository `jsabak/mutant`. The source release includes both [mascot variants](assets/branding/README.md).
 
@@ -19,6 +19,8 @@ ADR-0001 (scope), ADR-0002 (immutable SUT / incoming browser observations), ADR-
 Behavior discovery expands allowlisted HTTP replacements and NiceGUI label text alternatives. The CLI plans each adapter offline, and the inventory and NiceGUI runners verify the regenerated plan before execution. [Decision](docs/adr/ADR-0016-behavior-discovery.md) · [Verification](evidence/behavior-discovery.md)
 
 The operator fixture exercises typed HTTP values and array swaps, Playwright visibility and count inversions and locator replacement, and indexed Gauge argument selection. A campaign can omit Gauge step removal independently of the configured targets. [Decision](docs/adr/ADR-0018-bounded-mutation-operators.md) · [Example](examples/operators/discovery.toml) · [Verification](evidence/mutation-operators.md)
+
+The booking fixture covers two HTTP removal operators, literal Playwright fill replacement, adjacent Gauge action swapping and a matched exact-text versus substring comparison. [Decision](docs/adr/ADR-0019-response-omissions-and-paired-assertions.md) · [Example](examples/next_operators/discovery.toml) · [Verification](evidence/next-operators.md)
 
 `plan --discover` supports one bounded Gauge spec subtree per campaign. The multi-spec inventory example covers file-qualified Gauge, Playwright and HTTP trials. [Decision](docs/adr/ADR-0017-spec-folder-discovery.md) · [Verification](evidence/spec-folder-discovery.md)
 

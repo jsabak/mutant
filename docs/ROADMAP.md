@@ -43,4 +43,6 @@ Behavior discovery covers configured integer alternatives in HTTP responses and 
 
 Gauge discovery can plan a bounded spec subtree under one campaign budget. [Folder discovery evidence](../evidence/spec-folder-discovery.md)
 
+The booking slice adds response omissions, configured fill and step order variation, and the four-condition text assertion comparison. [Decision](adr/ADR-0019-response-omissions-and-paired-assertions.md)
+
 Keep work items small (one requirement/experiment or coherent slice); tag risk R0–R3 and acceptance IDs. No calendar estimates without measured data. Record blocked work and continue independent work. Do not over-engineer a general adapter API to support hypothetical tools. Every new dependency/feature must explain saved maintenance or verification effort versus review burden.

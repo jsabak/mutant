@@ -20,6 +20,7 @@ from .classifier import (
     RunOutcome,
     classify,
 )
+from .identity import canonical_id
 
 SCHEMA_VERSION = 1
 REPORT_LIMIT = 2 * 1024 * 1024
@@ -43,6 +44,20 @@ def _digest(value: object) -> bool:
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) is not None
 
 
+def comparison_ids(exact_id: str) -> tuple[str, str]:
+    return canonical_id([exact_id, "pair"]), canonical_id([exact_id, "weakened"])
+
+
+@dataclass(frozen=True)
+class ComparisonArm:
+    id: str
+    weakened: bool
+
+    def __post_init__(self) -> None:
+        if not _digest(self.id) or type(self.weakened) is not bool:
+            raise ValueError("Invalid text assertion comparison arm")
+
+
 @dataclass(frozen=True)
 class Entry:
     id: str
@@ -50,6 +65,7 @@ class Entry:
     operator: str
     scenario: str
     evidence: Evidence | None
+    comparison: ComparisonArm | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -63,6 +79,13 @@ class Entry:
             or not self.scenario.isprintable()
             or self.evidence is not None
             and not isinstance(self.evidence, Evidence)
+            or (self.comparison is not None)
+            != (self.operator == "python.pw.assert.weaken")
+            or self.comparison is not None
+            and (
+                not isinstance(self.comparison, ComparisonArm)
+                or self.family is not Family.BEHAVIOR
+            )
         ):
             raise ValueError("Invalid experiment entry")
 
@@ -86,6 +109,16 @@ class Report:
             != (self.stop is not None)
         ):
             raise ValueError("Invalid or contradictory campaign result")
+        for pair_id, pair in _comparison_groups(self.entries).items():
+            if (
+                len(pair) != 2
+                or {arm.weakened for _, arm in pair} != {False, True}
+                or pair[0][0].scenario != pair[1][0].scenario
+            ):
+                raise ValueError("A text assertion comparison needs two matched arms")
+            exact, weakened = sorted(pair, key=lambda item: item[1].weakened)
+            if (pair_id, weakened[0].id) != comparison_ids(exact[0].id):
+                raise ValueError("Text assertion comparison identities disagree")
 
     def data(self) -> dict[str, Any]:
         rows: list[dict[str, Any]] = []
@@ -101,9 +134,14 @@ class Report:
                     "verdict": asdict(classify(evidence))
                     if evidence is not None
                     else None,
+                    **(
+                        {"comparison": asdict(entry.comparison)}
+                        if entry.comparison
+                        else {}
+                    ),
                 }
             )
-        return {
+        result = {
             "schema_version": SCHEMA_VERSION,
             "fingerprint": self.fingerprint,
             "status": "COMPLETE" if self.stop is None else "INCOMPLETE",
@@ -111,15 +149,65 @@ class Report:
             "families": {
                 family: _metrics(group)
                 for family, group in groupby(
-                    sorted(rows, key=lambda row: row["family"]),
+                    sorted(
+                        (row for row in rows if "comparison" not in row),
+                        key=lambda row: row["family"],
+                    ),
                     key=lambda row: row["family"],
                 )
             },
             "entries": rows,
         }
+        pairs = _comparison_groups(self.entries)
+        if pairs:
+            result["comparisons"] = [
+                _comparison_result(pair_id, pair)
+                for pair_id, pair in sorted(pairs.items())
+            ]
+        return result
 
     def json(self) -> str:
         return json.dumps(self.data(), ensure_ascii=False, indent=2) + "\n"
+
+
+def _comparison_groups(
+    entries: Iterable[Entry],
+) -> dict[str, list[tuple[Entry, ComparisonArm]]]:
+    pairs: dict[str, list[tuple[Entry, ComparisonArm]]] = {}
+    for entry in entries:
+        if entry.comparison is not None:
+            pairs.setdefault(entry.comparison.id, []).append((entry, entry.comparison))
+    return pairs
+
+
+def _comparison_result(
+    pair_id: str, pair: list[tuple[Entry, ComparisonArm]]
+) -> dict[str, Any]:
+    exact, weakened = (
+        entry for entry, _ in sorted(pair, key=lambda item: item[1].weakened)
+    )
+    dispositions = tuple(
+        classify(entry.evidence).disposition if entry.evidence is not None else None
+        for entry in (exact, weakened)
+    )
+    match dispositions:
+        case (None, _) | (_, None):
+            outcome = "PENDING"
+        case (Disposition.DETECTED, Disposition.SURVIVED):
+            outcome = "DETECTION_LOST"
+        case (Disposition.DETECTED, Disposition.DETECTED):
+            outcome = "BOTH_DETECTED"
+        case (Disposition.SURVIVED, Disposition.SURVIVED):
+            outcome = "BOTH_SURVIVED"
+        case _:
+            outcome = "INCONCLUSIVE"
+    return {
+        "id": pair_id,
+        "scenario": exact.scenario,
+        "exact": exact.id,
+        "weakened": weakened.id,
+        "outcome": outcome,
+    }
 
 
 def _metrics(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
@@ -193,6 +281,7 @@ def load_report(raw: bytes) -> Report:
                     _read_evidence(row["evidence"])
                     if row["evidence"] is not None
                     else None,
+                    ComparisonArm(**row["comparison"]) if "comparison" in row else None,
                 )
                 for row in rows
             ),
@@ -242,6 +331,14 @@ def render_html(report: Report) -> str:
             )
             + "</dl>"
         )
+    if "comparisons" in data:
+        lines.append("<h2>Paired Playwright text assertions</h2><ul>")
+        for pair in data["comparisons"]:
+            lines.append(
+                f"<li>{escape(pair['scenario'])} — {pair['outcome']} "
+                f"(exact <code>{pair['exact']}</code>, weakened <code>{pair['weakened']}</code>)</li>"
+            )
+        lines.append("</ul>")
     lines.extend(
         (
             "<h2>Experiments</h2><table>",

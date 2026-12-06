@@ -91,6 +91,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $consumer scripts/check_operators.py --python $consumer --work (Join-Path $stage 'operators-work') --artifacts (Join-Path $stage 'operators-evidence')
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $consumer scripts/check_next_operators.py --python $consumer --work (Join-Path $stage 'booking-work') --artifacts (Join-Path $stage 'booking-evidence')
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $consumer -I scripts/check_web_boundary.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $fixture = Join-Path $stage 'nicegui-venv'

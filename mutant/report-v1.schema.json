@@ -14,7 +14,8 @@
       "propertyNames": {"$ref": "#/$defs/family"},
       "additionalProperties": {"$ref": "#/$defs/metrics"}
     },
-    "entries": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/entry"}}
+    "entries": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/entry"}},
+    "comparisons": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"$ref": "#/$defs/comparison"}}
   },
   "allOf": [
     {
@@ -33,6 +34,18 @@
     "family": {"enum": ["behavior", "spec", "test_code"]},
     "count": {"type": "integer", "minimum": 0, "maximum": 1000},
     "rate": {"type": "number", "minimum": 0, "maximum": 1},
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "scenario", "exact", "weakened", "outcome"],
+      "properties": {
+        "id": {"$ref": "#/$defs/digest"},
+        "scenario": {"type": "string", "minLength": 1, "maxLength": 160},
+        "exact": {"$ref": "#/$defs/digest"},
+        "weakened": {"$ref": "#/$defs/digest"},
+        "outcome": {"enum": ["PENDING", "DETECTION_LOST", "BOTH_DETECTED", "BOTH_SURVIVED", "INCONCLUSIVE"]}
+      }
+    },
     "disposition": {"enum": ["DETECTED", "SURVIVED", "EXECUTION_BLOCKED", "NOT_EXERCISED", "INCONCLUSIVE", "INVALID", "UNSUPPORTED", "BASELINE_FAILED", "FLAKY"]},
     "reason": {
       "enum": ["PLAN_INVALID", "PLAN_UNSUPPORTED", "BASELINE_FAILED", "BASELINE_FLAKY", "BASELINE_NOT_RUN", "REPORT_MISSING", "REPORT_MALFORMED", "REPORT_INCOMPLETE", "RUN_INCOMPLETE", "CONTRADICTORY_EVIDENCE", "ACTIVATION_UNKNOWN", "NO_ACTIVATION", "CONFIRMED_PASS", "ATTRIBUTED_ASSERTION", "CAUSAL_EXECUTION_FAILURE", "UNATTRIBUTED_FAILURE"]
@@ -69,6 +82,15 @@
         "family": {"$ref": "#/$defs/family"},
         "operator": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,79}$"},
         "scenario": {"type": "string", "minLength": 1, "maxLength": 160},
+        "comparison": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "weakened"],
+          "properties": {
+            "id": {"$ref": "#/$defs/digest"},
+            "weakened": {"type": "boolean"}
+          }
+        },
         "evidence": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/evidence"}]},
         "verdict": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/verdict"}]}
       },

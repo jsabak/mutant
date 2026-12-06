@@ -16,15 +16,190 @@ from mutant.campaign import Exit
 from mutant.cli import main
 from mutant.extensions import ArgumentOperator, OperatorRegistry
 from mutant.identity import canonical_id
-from mutant.probe import Probe, fixture_path, loopback_origin, strict_object
+from mutant.probe import (
+    HTTP_REMOVE,
+    HTTP_REMOVE_ITEM,
+    Probe,
+    fixture_path,
+    loopback_origin,
+    strict_object,
+)
 from mutant.project import Oracle, load_project
 from mutant.testware import UnsupportedTestware, apply
 
 INVENTORY = Path(__file__).resolve().parents[1] / "examples/inventory"
 OPERATORS = INVENTORY.with_name("operators")
+NEXT_OPERATORS = INVENTORY.with_name("next_operators")
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_http_removal_requires_exact_values_and_preserves_surviving_members(
+        self,
+    ) -> None:
+        source = b'{"date":"Friday","slots":[{"first":1,"second":2},17,17],"keep":{"z":0,"a":-0.0}}\n'
+        field = Probe("date", "#date", "Friday", None, ["Friday", "Missing"], True)
+        self.assertEqual(field.operator, HTTP_REMOVE)
+        self.assertEqual(
+            field.replacement(source),
+            b'{"slots":[{"first":1,"second":2},17,17],"keep":{"z":0,"a":-0.0}}\n',
+        )
+        self.assertEqual(
+            (field.observation(False), field.observation(True)), ("Friday", "Missing")
+        )
+        with self.assertRaisesRegex(ValueError, "declared original"):
+            field.replacement(b'{"date":null}')
+        with self.assertRaisesRegex(ValueError, "declared original"):
+            field.replacement(b'{"slots":[]}')
+
+        array = Probe(
+            "slots",
+            "#slots",
+            [{"second": 2, "first": 1}, 17, 17],
+            [{"second": 2, "first": 1}, 17],
+            ["3", "2"],
+            2,
+        )
+        self.assertEqual(array.operator, HTTP_REMOVE_ITEM)
+        self.assertEqual(
+            array.replacement(source),
+            b'{"date":"Friday","slots":[{"first":1,"second":2},17],"keep":{"z":0,"a":-0.0}}\n',
+        )
+        self.assertEqual(
+            Probe("slots", "#slots", [17], [], ["1", "0"], 0).replacement(
+                b'{"slots":[17]}'
+            ),
+            b'{"slots":[]}\n',
+        )
+        for options in (
+            {"display": None},
+            {"display": ["3", "3"]},
+            {"remove": False},
+            {"remove": -1},
+            {"remove": 3},
+            {"remove": True},
+            {"changed": [{"first": 2}, 17]},
+            {"changed": None},
+            {"original": "Friday"},
+        ):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                replace(array, **options)
+
+    def test_booking_plan_preserves_exact_operator_targets_and_pair(self) -> None:
+        project = load_project(NEXT_OPERATORS, "discovery.toml", discover=True)
+        document = project.plan_data()
+        self.assertEqual(len(document["experiments"]), 8)
+        self.assertEqual(document["discovery"]["skipped"], [])
+        self.assertTrue(project.originals_intact())
+        trials = {
+            trial.row.scenario: trial
+            for trial in project.trials
+            if trial.row.comparison is None
+        }
+        self.assertIsNone(trials["Required date"].probe.changed)
+        self.assertEqual(trials["Exact slot count"].probe.changed, ["09:00"])
+        self.assertEqual(trials["Color filter"].row.operator, "python.pw.input.replace")
+        self.assertEqual(
+            trials["Preview currency"].mutant_selection.steps,
+            (
+                "Open the booking preview",
+                "Calculate the price preview",
+                "Choose EUR",
+                "The preview uses EUR",
+            ),
+        )
+        pair = tuple(t for t in project.trials if t.row.comparison is not None)
+        exact, weak = sorted(
+            pair, key=lambda t: bool(t.row.comparison and t.row.comparison.weakened)
+        )
+        assert exact.row.comparison is not None and weak.row.comparison is not None
+        self.assertEqual(exact.row.comparison.id, weak.row.comparison.id)
+        self.assertNotEqual(exact.row.id, weak.row.id)
+        self.assertEqual(exact.probe, weak.probe)
+        self.assertEqual(exact.selection, weak.selection)
+        self.assertIs(exact.edit, weak.edit)
+        for fault in (False, True):
+            self.assertIsNone(exact.applied_edit(fault))
+            self.assertIs(weak.applied_edit(fault), exact.edit)
+        self.assertEqual(
+            {
+                row["comparison"]["weakened"]
+                for row in document["experiments"]
+                if "comparison" in row
+            },
+            {False, True},
+        )
+
+    def test_booking_plan_rejects_bad_allowlists_and_pair_bindings(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "booking"
+            shutil.copytree(NEXT_OPERATORS, copied)
+            path = copied / "discovery.toml"
+            original = path.read_text(encoding="utf-8")
+            for before, after in (
+                ("remove = true", "remove = false"),
+                ("remove = 1", "remove = 2"),
+                ("remove = 1", 'remove = "1"'),
+                ('original = "Friday"', 'original = "Thursday"'),
+                ('display = ["Friday", "No date"]', ""),
+                ('site = "#status"', 'site = "#revision"'),
+                ("[[discovery.comparisons]]", "[[discovery.comparisons]]\nunknown = 1"),
+                ('next = "Calculate the price preview"', "next = 1"),
+                ('step = "The preview uses EUR"', 'step = "Open the booking preview"'),
+                ('site = "#filter"', 'site = "#filter"\nargument = 0'),
+            ):
+                path.write_text(original.replace(before, after, 1), encoding="utf-8")
+                with self.subTest(after=after), self.assertRaises(ValueError):
+                    load_project(copied, path.name, discover=True)
+            path.write_text(
+                original.replace('original = "blue"', 'original = "green"'),
+                encoding="utf-8",
+            )
+            skipped = load_project(copied, path.name, discover=True).plan_data()[
+                "discovery"
+            ]["skipped"]
+            self.assertEqual(len(skipped), 1)
+            self.assertIn("declared original", skipped[0]["reason"])
+
+    def test_pair_only_plan_uses_its_own_probe(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "booking"
+            shutil.copytree(NEXT_OPERATORS, copied)
+            path = copied / "discovery.toml"
+            original = path.read_text(encoding="utf-8")
+            first = original.split("\nprobe = ", 1)[0]
+            pair = original.split("[[discovery.comparisons]]", 1)[-1]
+            path.write_text(
+                first + "\n\n[[discovery.comparisons]]" + pair, encoding="utf-8"
+            )
+            project = load_project(copied, path.name, discover=True)
+            self.assertEqual(len(project.trials), 2)
+
+    def test_equal_array_removals_cannot_duplicate_a_trial(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            copied = Path(work) / "booking"
+            shutil.copytree(NEXT_OPERATORS, copied)
+            member = copied / "application/booking.json"
+            member.write_bytes(
+                member.read_bytes().replace(b'"09:00","11:00"', b'"09:00","09:00"')
+            )
+            path = copied / "discovery.toml"
+            original = path.read_text(encoding="utf-8").replace(
+                '"09:00", "11:00"', '"09:00", "09:00"'
+            )
+            declaration = next(
+                item
+                for item in original.split("[[discovery.http]]")
+                if '\nscenario = "Exact slot count"' in item
+            )
+            path.write_text(
+                original
+                + "\n[[discovery.http]]"
+                + declaration.replace("remove = 1", "remove = 0"),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Duplicate executed intervention"):
+                load_project(copied, path.name, discover=True)
+
     def test_operator_example_discovers_the_exact_allowlists(self) -> None:
         project = load_project(OPERATORS, "discovery.toml", discover=True)
         self.assertEqual(len(project.trials), 8)

@@ -4,6 +4,7 @@ import json
 import unittest
 from dataclasses import replace
 from html.parser import HTMLParser
+from typing import cast
 
 from mutant.classifier import (
     Activation,
@@ -16,10 +17,12 @@ from mutant.classifier import (
 )
 from mutant.report import (
     REPORT_LIMIT,
+    ComparisonArm,
     Entry,
     Family,
     Report,
     Stop,
+    comparison_ids,
     load_report,
     render_html,
 )
@@ -68,6 +71,85 @@ def report_fixture() -> Report:
 
 
 class ReportTests(unittest.TestCase):
+    def test_comparison_uses_two_linked_verdicts_outside_behavior_rates(self) -> None:
+        exact_id = "1" * 64
+        pair_id, weak_id = comparison_ids(exact_id)
+        operator = "python.pw.assert.weaken"
+        exact = Entry(
+            exact_id,
+            Family.BEHAVIOR,
+            operator,
+            INJECTION,
+            DETECTED,
+            ComparisonArm(pair_id, False),
+        )
+        weak = Entry(
+            weak_id,
+            Family.BEHAVIOR,
+            operator,
+            INJECTION,
+            PASS,
+            ComparisonArm(pair_id, True),
+        )
+        for left, right, outcome in (
+            (DETECTED, PASS, "DETECTION_LOST"),
+            (DETECTED, DETECTED, "BOTH_DETECTED"),
+            (PASS, PASS, "BOTH_SURVIVED"),
+            (PASS, DETECTED, "INCONCLUSIVE"),
+            (DETECTED, TIMEOUT, "INCONCLUSIVE"),
+            (None, PASS, "PENDING"),
+            (DETECTED, None, "PENDING"),
+        ):
+            with self.subTest(outcome=outcome, left=left, right=right):
+                entries = (
+                    replace(weak, evidence=right),
+                    _entry(0, PASS),
+                    replace(exact, evidence=left),
+                )
+                report = Report(
+                    "f" * 64, entries, Stop.LIMIT if None in (left, right) else None
+                )
+                self.assertEqual(report.data()["families"]["behavior"]["planned"], 1)
+                self.assertEqual(
+                    report.data()["comparisons"],
+                    [
+                        {
+                            "id": pair_id,
+                            "scenario": INJECTION,
+                            "exact": exact_id,
+                            "weakened": weak_id,
+                            "outcome": outcome,
+                        }
+                    ],
+                )
+                self.assertEqual(load_report(report.json().encode()), report)
+                self.assertIn(outcome, render_html(report))
+                self.assertNotIn("<script>", render_html(report))
+        report = Report("f" * 64, (weak, exact))
+        self.assertEqual(report.data()["families"], {})
+        for bad in (
+            (exact,),
+            (exact, replace(weak, scenario="Different scenario")),
+            (exact, replace(weak, id="4" * 64)),
+            (exact, replace(weak, comparison=ComparisonArm(pair_id, False))),
+            (exact, replace(weak, comparison=ComparisonArm("0" * 64, True))),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                Report("f" * 64, bad)
+        for options in (
+            {"comparison": None},
+            {"family": Family.TEST_CODE},
+            {"operator": "fixture.edit"},
+        ):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                replace(exact, **options)
+        with self.assertRaises(ValueError):
+            ComparisonArm(pair_id, cast(bool, 1))
+        wire = report.data()
+        wire["comparisons"][0]["outcome"] = "BOTH_DETECTED"
+        with self.assertRaisesRegex(ValueError, "contradicts"):
+            load_report(json.dumps(wire).encode())
+
     def test_empty_report_has_a_stable_accessible_document(self) -> None:
         report = Report("a" * 64, ())
         html = render_html(report)

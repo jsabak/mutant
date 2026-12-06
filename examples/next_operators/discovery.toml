@@ -1,0 +1,74 @@
+schema_version = 1
+spec = "specs/booking.spec"
+steps = ["step_impl/__init__.py", "step_impl/booking.py", "step_impl/filter.py", "step_impl/status.py"]
+
+[application]
+html = "application/index.html"
+response = "application/booking.json"
+path = "/api/booking"
+
+[limits]
+seconds = 360
+max_mutants = 12
+experiment_seconds = 60
+
+[discovery]
+gauge_steps = false
+probe = { field = "revision", locator = "#revision", original = 7, changed = 12 }
+
+[[discovery.http]]
+scenario = "Required date"
+field = "deliveryDate"
+locator = "#date"
+original = "Friday"
+remove = true
+display = ["Friday", "No date"]
+oracle = { step = "Friday is the delivery date", member = "step_impl/booking.py", function = "check_date", failure = "Expected Friday" }
+
+[[discovery.http]]
+scenario = "Heading only"
+field = "deliveryDate"
+locator = "#date"
+original = "Friday"
+remove = true
+display = ["Friday", "No date"]
+oracle = { step = "The booking heading is displayed", member = "step_impl/booking.py", function = "check_heading", failure = "Expected the booking heading" }
+
+[[discovery.http]]
+scenario = "Exact slot count"
+field = "slots"
+locator = "#slot-count"
+original = ["09:00", "11:00"]
+remove = 1
+display = ["2", "1"]
+oracle = { step = "Two slots are offered", member = "step_impl/booking.py", function = "check_count", failure = "Expected two slots" }
+
+[[discovery.http]]
+scenario = "Nonempty slots"
+field = "slots"
+locator = "#slot-count"
+original = ["09:00", "11:00"]
+remove = 1
+display = ["2", "1"]
+oracle = { step = "Some slots are offered", member = "step_impl/booking.py", function = "check_nonempty", failure = "Expected at least one slot" }
+
+[[discovery.inputs]]
+scenario = "Color filter"
+member = "step_impl/filter.py"
+scope = "check_filter"
+site = "#filter"
+original = "blue"
+values = ["green"]
+
+[[discovery.gauge_swaps]]
+scenario = "Preview currency"
+site = "Choose EUR"
+next = "Calculate the price preview"
+oracle = { step = "The preview uses EUR", member = "step_impl/booking.py", function = "check_preview", failure = "Expected the EUR preview" }
+
+[[discovery.comparisons]]
+scenario = "Exact booking status"
+member = "step_impl/status.py"
+scope = "check_status"
+site = "#status"
+probe = { field = "status", locator = "#status", original = "Booking confirmed", changed = "Booking confirmed. Payment required." }

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Booking preview</title>
+<h1 id="booking-title">Booking preview</h1>
+<label for="currency">Currency</label>
+<select id="currency"><option>USD</option><option>EUR</option></select>
+<button id="calculate">Calculate the price preview</button>
+<p id="preview"></p>
+<label for="filter">Color filter</label>
+<input id="filter">
+<p id="result"></p>
+<p id="revision"></p>
+<p id="date"></p>
+<p id="slot-count"></p>
+<ul id="slots"></ul>
+<p id="status"></p>
+<script>
+const byId = id => document.getElementById(id);
+byId("calculate").addEventListener("click", () => {
+  byId("preview").textContent = "10 " + byId("currency").value;
+});
+byId("filter").addEventListener("input", () => {
+  byId("result").textContent = {blue: "Blue chair", green: "Green chair"}[byId("filter").value] ?? "";
+});
+fetch("/api/booking").then(response => response.json()).then(data => {
+  byId("revision").textContent = data.revision;
+  byId("date").textContent = data.deliveryDate ?? "No date";
+  byId("slot-count").textContent = String(data.slots.length);
+  for (const slot of data.slots) {
+    const item = document.createElement("li");
+    item.textContent = slot;
+    byId("slots").append(item);
+  }
+  byId("status").textContent = data.status;
+});
+</script>

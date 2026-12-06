@@ -78,6 +78,26 @@ Configure the HTTP probe against a final value that the fixture derives from the
 
 Set `discovery.gauge_steps = false` to omit Gauge step removal. The explicitly configured argument replacements still run when `discovery.gauge` is present. For a Playwright-only plan, configure Playwright helpers or locator alternatives and omit `discovery.gauge` and `discovery.http`. Folder campaigns use a `spec` path on each configured target.
 
+## Discover response omissions and paired text assertions
+
+The [booking example](../examples/next_operators/discovery.toml) configures the following operators.
+
+| Declaration | Configuration |
+|---|---|
+| `[[discovery.http]]` with `remove = true` | Omit the configured top-level `field` after verifying `original`. Supply `locator`, two `display` strings and an `oracle`. |
+| `[[discovery.http]]` with an integer `remove` | Delete the item at the zero-based index in the declared `original` array. Use the same observation and oracle fields. |
+| `[[discovery.inputs]]` | Supply `scenario`, `member`, `scope`, the ID selector in `site`, the original literal in `original`, and distinct string `values`. The client-side helper has one literal `fill` followed by one exact text assertion. Call it with `run_playwright_helper`. |
+| `[[discovery.gauge_swaps]]` | Supply `scenario`, the exact first step in `site`, its immediate successor in `next`, and an `oracle` tied to a later step. Choose action lines after the setup step. |
+| `[[discovery.comparisons]]` | Supply `scenario`, `member`, `scope`, and the assertion ID selector in `site`. Its `probe` declares a string HTTP fault at that same locator. The helper has one literal `to_have_text` assertion and is called with `run_playwright_helper`. |
+
+```text
+mutant plan --discover --project examples/next_operators --config discovery.toml --output booking-plan.json
+mutant run --project examples/next_operators --config discovery.toml --plan-file booking-plan.json --output-dir booking-run
+mutant replay --project examples/next_operators --config discovery.toml --plan-file booking-plan.json --mutant ID --output-dir booking-replay
+```
+
+In the plan, each comparison has two experiment IDs sharing a `comparison.id`. Replaying either experiment ID repeats both arms. Leave room for both arms in `max_mutants`. The JSON and HTML reports record `DETECTION_LOST` when the exact assertion detects the fault and the weakened assertion passes with verified activation. A comparison with unfinished arms is pending. The arms contribute only to the comparison, and ordinary family thresholds use the other trials.
+
 ## Discover a folder of Gauge specs
 
 Set `spec_dir = "specs"` in place of `spec` to discover a single campaign for the entire Gauge specs tree. You can also select a subtree such as `specs/queries`. Discovery includes nested `.spec` files, fingerprints their paths and contents, and rejects links, case collisions, and unsupported spec syntax. The current bounds are 100 specs and 2,000 inspected directory entries.

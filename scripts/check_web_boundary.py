@@ -72,6 +72,25 @@ def main() -> None:
                         }""",
                         port,
                     )
+                    page.evaluate(
+                        """api => {
+                            const input = document.createElement("input");
+                            input.id = "boundary-fill";
+                            document.body.append(input);
+                            input.addEventListener("input", () => {
+                                const query = encodeURIComponent(input.value);
+                                window.fillRequests = Promise.allSettled([
+                                    fetch(api, {method: "POST", body: input.value}),
+                                    fetch(api + "?value=" + query),
+                                ]);
+                            });
+                        }""",
+                        project.api_path,
+                    )
+                    page.locator("#boundary-fill").fill("synthetic alternative")
+                    fill_requests = page.evaluate(
+                        "async () => (await window.fillRequests).map(request => request.status)"
+                    )
                     page.wait_for_timeout(300)
             finally:
                 browser.close()
@@ -81,12 +100,13 @@ def main() -> None:
             listener.join(timeout=3)
     if (
         result != "blocked"
+        or fill_requests != ["rejected", "rejected"]
         or requests != [("GET", "/", None), ("GET", "/api/inventory", None)]
         or seen
     ):
         raise RuntimeError("The browser reached outside the approved two reads")
     print(
-        "Verified exact two fixture reads; no HTTP or WebSocket traffic reached the other listener"
+        "Verified two fixture reads and blocked fill-triggered requests and the other listener"
     )
 
 
