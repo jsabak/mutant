@@ -15,6 +15,8 @@ The MUTANT archives contain project sources and package metadata under [Apache-2
 
 The [hash-verified consumer lock](../requirements-consumer.txt) records reproducible Python dependencies. The [research lock](../requirements-gauge-spike.txt) preserves the older M1/M2 toolchain. Research inspected additional tools without vendoring their sources. [Research comparison](research/M0_FINDINGS.md)
 
-The optional synthetic fixture installs NiceGUI 4.1.0 (MIT), FastAPI 0.165.0 (MIT), Uvicorn 0.55.0 (BSD-3-Clause) and their pinned dependencies in a separate environment. [Fixture lock](../examples/nicegui_demo/requirements.txt)
+The optional synthetic fixture installs NiceGUI 4.2.0 (MIT), FastAPI 0.165.0 (MIT), Uvicorn 0.55.0 (BSD-3-Clause) and their pinned dependencies in a separate environment. NiceGUI 4.2.0 uses `meteorjson` 3.13.0 (MPL-2.0 AND (Apache-2.0 OR MIT)). The fixture sources and dependency lock are available in the repository. [Fixture lock](../examples/nicegui_demo/requirements.txt) · [meteorjson license metadata](https://pypi.org/project/meteorjson/3.13.0/#meta)
+
+Upstream lists two moderate `meteorjson` 3.13.0 advisories for Python object serialization. The loopback-only fixture serves fixed labels and does not serialize the affected data types. The optional dependency should be reviewed before its upstream support window ends on 2027-05-31. [Dataclass advisory](https://github.com/trailofbits/meteorjson/security/advisories/GHSA-qqhf-38q8-r27p) · [Datetime advisory](https://github.com/trailofbits/meteorjson/security/advisories/GHSA-qrww-563p-hxwh) · [Support window](https://pypi.org/project/meteorjson/3.13.0/)
 
 The mascot has a separate provenance record documenting its generation with ChatGPT for MUTANT and the owner's direction to recolor it. [Artwork provenance](../assets/branding/README.md)

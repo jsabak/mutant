@@ -4,6 +4,7 @@
 
 - Discover HTTP response field omission and array item removal, configured Playwright fill changes, and adjacent Gauge action swaps.
 - Compare exact and substring Playwright assertions against the same observed HTTP text fault. Replay both arms and report the comparison outside standard family metrics.
+- Upgrade the optional NiceGUI fixture to 4.2.0, which uses `meteorjson` for JSON handling.
 
 ## 0.3.2
 

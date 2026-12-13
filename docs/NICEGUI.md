@@ -23,7 +23,7 @@ mutant report --input nicegui-run/report.json --output nicegui-review.html
 python scripts/check_nicegui.py --app-python $app --output nicegui-verification
 ```
 
-The verified full example used Windows x64, CPython **3.12.4** for both processes, Gauge **1.6.35**, the Gauge Python plugin and GetGauge **0.5.3**, Playwright Python **1.65.2**, Chrome Headless Shell **159.0.8154.6**, and NiceGUI **4.1.0**. Direct adapter use also passed with Playwright **1.51.0** and Chrome Headless Shell **134.0.6998.35** against the same fixture. Playwright introduced the required synchronous WebSocket routing API in **1.48**. [Playwright WebSocketRoute API](https://playwright.dev/python/docs/api/class-websocketroute)
+The current example uses CPython **3.12.4** for both processes, Gauge **1.6.35**, the Gauge Python plugin and GetGauge **0.5.3**, Playwright Python **1.65.2**, Chrome Headless Shell **159.0.8154.6**, and NiceGUI **4.2.0** with **meteorjson 3.13.0**. Earlier direct adapter verification used NiceGUI **4.1.0**, Playwright **1.51.0**, and Chrome Headless Shell **134.0.6998.35** on Windows x64. Playwright introduced the required synchronous WebSocket routing API in **1.48**. [Playwright WebSocketRoute API](https://playwright.dev/python/docs/api/class-websocketroute)
 
 ## Attach to an existing test
 
@@ -75,6 +75,6 @@ For `replay`, supply the ID of the scenario and replacement you want to reproduc
 
 ## Supported wire format
 
-The adapter routes direct Engine.IO 4 WebSockets on `/_nicegui_ws/socket.io/` at the selected loopback origin. After default namespace connection, NiceGUI sends a text frame with a `42` Socket.IO event prefix and a two-item JSON array. The first item is `update`. The second maps element IDs to update objects. In the supported `ui.label` update the entry has `tag` equal to `div` and string `text`. The adapter replaces the complete matching `text` token and preserves the remaining frame bytes. Handling is bounded to 64 KiB. [NiceGUI 4.1.0 browser handler](https://github.com/zauberzeug/nicegui/blob/v4.1.0/nicegui/static/nicegui.js)
+The adapter routes direct Engine.IO 4 WebSockets on `/_nicegui_ws/socket.io/` at the selected loopback origin. After default namespace connection, NiceGUI sends a text frame with a `42` Socket.IO event prefix and a two-item JSON array. The first item is `update`. The second maps element IDs to update objects. In the supported `ui.label` update the entry has `tag` equal to `div` and string `text`. The adapter replaces the complete matching `text` token and preserves the remaining frame bytes. Handling is bounded to 64 KiB. [NiceGUI 4.2.0 browser handler](https://github.com/zauberzeug/nicegui/blob/v4.2.0/nicegui/static/nicegui.js)
 
 The first eligible update after `arm()` is selected. Later complete frames are forwarded as received. Duplicate JSON fields or repeated copies of the expected text in the selected packet prevent safe replacement. This slice covers a single existing label, one page, one socket, one default namespace, direct WebSocket and synchronous Chromium. Reconnects, polling or transport upgrades, binary packets, arbitrary component fields, async Playwright and non-loopback origins are outside this compatibility claim.
