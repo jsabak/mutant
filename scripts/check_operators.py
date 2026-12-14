@@ -9,9 +9,20 @@ from pathlib import Path
 
 from check_consumer import ROOT, files
 
+PREFERENCE_SCENARIO = "Preferences and status"
+PREFERENCE_MATCHERS = {
+    "to_have_value",
+    "to_be_enabled",
+    "to_be_disabled",
+    "not_to_be_checked",
+    "to_contain_text",
+    "to_have_attribute",
+    "to_have_accessible_name",
+}
 EXPECTED = Counter(
     {
         ("Visibility and count", "python.pw.assert.invert", "DETECTED"): 2,
+        (PREFERENCE_SCENARIO, "python.pw.assert.invert", "DETECTED"): 7,
         ("Stock label", "python.pw.assert.locator.replace", "DETECTED"): 1,
         ("Delivery request", "gauge.arg.replace", "DETECTED"): 1,
         ("Product count", "behavior.http.json.swap", "SURVIVED"): 1,
@@ -56,6 +67,24 @@ def check(python: Path, work: Path, artifacts: Path, browser_libs: Path | None) 
             raise RuntimeError(f"{label} returned {result.returncode}")
 
     invoke("plan", "plan", "--discover", *base, "--output", str(plan))
+    planned = json.loads(plan.read_bytes())["experiments"]
+    preference_trials = [
+        row for row in planned if row["scenario"] == PREFERENCE_SCENARIO
+    ]
+    member = "step_impl/preferences.py"
+    source_lines = (project / member).read_text(encoding="utf-8").splitlines()
+    if (
+        len(preference_trials) != len(PREFERENCE_MATCHERS)
+        or {
+            source_lines[row["line"] - 1].split(")).", 1)[1].split("(", 1)[0]
+            for row in preference_trials
+            if row.get("member") == member and row.get("scope") == "check_preferences"
+        }
+        != PREFERENCE_MATCHERS
+    ):
+        raise RuntimeError(
+            "Discovery did not select each supported preference assertion"
+        )
     run = artifacts / "run"
     invoke("run", "run", *execution, "--output-dir", str(run))
     report = json.loads((run / "report.json").read_bytes())
@@ -87,13 +116,27 @@ def check(python: Path, work: Path, artifacts: Path, browser_libs: Path | None) 
             or variants[0]["activation"] != "ACTIVATED"
         ):
             raise RuntimeError("Native operator evidence is incomplete")
-    for index, operator in enumerate(sorted({row["operator"] for row in entries}), 1):
-        entry = next(
+        if entry["scenario"] == PREFERENCE_SCENARIO and (
+            variants[0]["attribution"] != "TARGET_ASSERTION"
+            or variants[0]["browser"]["apply"]
+        ):
+            raise RuntimeError(
+                "The inverted assertion did not fail at the selected site"
+            )
+    replay_cases = [
+        next(
             row
             for row in entries
             if row["operator"] == operator
+            and row["scenario"] != PREFERENCE_SCENARIO
             and row["verdict"]["disposition"] == "DETECTED"
         )
+        for operator in sorted({row["operator"] for row in entries})
+    ]
+    replay_cases.extend(
+        row for row in entries if row["scenario"] == PREFERENCE_SCENARIO
+    )
+    for index, entry in enumerate(replay_cases, 1):
         replay = artifacts / f"replay-{index}"
         invoke(
             f"replay-{index}",
@@ -106,7 +149,9 @@ def check(python: Path, work: Path, artifacts: Path, browser_libs: Path | None) 
         )
         replayed = json.loads((replay / "report.json").read_bytes())
         if replayed["status"] != "COMPLETE" or replayed["entries"] != [entry]:
-            raise RuntimeError(f"Replay disagrees for {operator}")
+            raise RuntimeError(
+                f"Replay disagrees for {entry['operator']} ({entry['id']})"
+            )
     for label, member, original, changed, scenario, expected in (
         (
             "preexisting-display",
@@ -160,7 +205,7 @@ def check(python: Path, work: Path, artifacts: Path, browser_libs: Path | None) 
     if files(project) != before:
         raise RuntimeError("The original consumer files changed")
     print(
-        "Verified eight native verdicts, five operator replays, two negative cases, and intact consumer files"
+        "Verified 15 native verdicts, 12 replays, two negative cases, and intact consumer files"
     )
 
 

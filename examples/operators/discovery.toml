@@ -1,6 +1,6 @@
 schema_version = 1
 spec = "specs/catalog.spec"
-steps = ["step_impl/__init__.py", "step_impl/catalog.py", "step_impl/checks.py", "step_impl/stock.py"]
+steps = ["step_impl/__init__.py", "step_impl/catalog.py", "step_impl/checks.py", "step_impl/preferences.py", "step_impl/stock.py"]
 
 [application]
 html = "application/index.html"
@@ -9,7 +9,7 @@ path = "/api/catalog"
 
 [limits]
 seconds = 360
-max_mutants = 12
+max_mutants = 16
 experiment_seconds = 60
 
 [discovery]
@@ -17,6 +17,7 @@ gauge_steps = false
 probe = { field = "stock", locator = "#stock", original = 7, changed = 12 }
 playwright = [
     { scenario = "Visibility and count", member = "step_impl/checks.py", scope = "check_catalog" },
+    { scenario = "Preferences and status", member = "step_impl/preferences.py", scope = "check_preferences" },
 ]
 
 [[discovery.locators]]

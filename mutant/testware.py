@@ -8,6 +8,7 @@ import re
 import tokenize
 from dataclasses import asdict, dataclass
 from enum import StrEnum
+from typing import cast
 
 from .identity import canonical_id
 from .workspace import SOURCE_LIMIT, relative_member
@@ -327,26 +328,37 @@ def _locator(node: ast.expr) -> str | None:
 
 
 _TEXT_MATCHERS = {"to_have_text", "not_to_have_text"}
-_INVERSE = {
-    "to_have_text": "not_to_have_text",
-    "not_to_have_text": "to_have_text",
-    "to_be_visible": "not_to_be_visible",
-    "not_to_be_visible": "to_be_visible",
-    "to_have_count": "not_to_have_count",
-    "not_to_have_count": "to_have_count",
+_MATCHER_ARGUMENT_TYPES: dict[str, tuple[type, ...]] = {
+    "to_be_checked": (),
+    "to_be_disabled": (),
+    "to_be_enabled": (),
+    "to_be_visible": (),
+    "to_contain_text": (str,),
+    "to_have_accessible_name": (str,),
+    "to_have_attribute": (str, str),
+    "to_have_count": (int,),
+    "to_have_text": (str,),
+    "to_have_value": (str,),
+}
+_INVERSE = {name: f"not_{name}" for name in _MATCHER_ARGUMENT_TYPES} | {
+    f"not_{name}": name for name in _MATCHER_ARGUMENT_TYPES
 }
 _ID_SELECTOR = re.compile(r"#[a-zA-Z][a-zA-Z0-9_-]{0,79}")
 
 
 def _matcher_arguments(method: str, args: list[ast.expr]) -> bool:
-    if method in {"to_be_visible", "not_to_be_visible"}:
-        return not args
-    if len(args) != 1 or not isinstance(args[0], ast.Constant):
+    name = method.removeprefix("not_")
+    values = tuple(arg.value for arg in args if isinstance(arg, ast.Constant))
+    if (
+        len(values) != len(args)
+        or tuple(map(type, values)) != _MATCHER_ARGUMENT_TYPES[name]
+    ):
         return False
-    value = args[0].value
-    if method in _TEXT_MATCHERS:
-        return isinstance(value, str)
-    return type(value) is int and 0 <= value <= 2**53 - 1
+    if name == "to_have_count":
+        return 0 <= cast(int, values[0]) <= 2**53 - 1
+    if name == "to_have_attribute":
+        return bool(values[0])
+    return True
 
 
 def _call_site(

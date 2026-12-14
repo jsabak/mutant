@@ -202,7 +202,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_operator_example_discovers_the_exact_allowlists(self) -> None:
         project = load_project(OPERATORS, "discovery.toml", discover=True)
-        self.assertEqual(len(project.trials), 8)
+        self.assertEqual(len(project.trials), 15)
         self.assertEqual(project.plan_data()["discovery"]["skipped"], [])
         by_scenario = {trial.row.scenario: trial for trial in project.trials}
         self.assertEqual(by_scenario["Approval status"].probe.changed, "pending")
@@ -227,6 +227,22 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(
             {edit.replacement for edit in assertions if edit},
             {b"not_to_be_visible", b"not_to_have_count"},
+        )
+        self.assertEqual(
+            {
+                (trial.edit.target.site, trial.edit.replacement)
+                for trial in project.trials
+                if trial.row.scenario == "Preferences and status" and trial.edit
+            },
+            {
+                ("#region", b"not_to_have_value"),
+                ("#save", b"not_to_be_enabled"),
+                ("#submit", b"not_to_be_disabled"),
+                ("#digest", b"to_be_checked"),
+                ("#receipt", b"not_to_contain_text"),
+                ("#faq", b"not_to_have_attribute"),
+                ("#close", b"not_to_have_accessible_name"),
+            },
         )
 
     def test_invalid_operator_options_are_rejected_or_reported(self) -> None:
@@ -253,7 +269,7 @@ class DiscoveryTests(unittest.TestCase):
                 encoding="utf-8",
             )
             result = load_project(copied, config.name, discover=True).plan_data()
-            self.assertEqual(len(result["experiments"]), 7)
+            self.assertEqual(len(result["experiments"]), 14)
             self.assertIn(
                 "declared original", result["discovery"]["skipped"][0]["reason"]
             )

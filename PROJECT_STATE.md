@@ -1,6 +1,6 @@
 # Project state — living handoff
 
-**Status:** M0 through M4 are complete. Version `0.3.2` is published. The `0.3.3` release candidate adds response omissions, Playwright input replacement, Gauge action swaps, and paired comparisons of text assertion strength. Its optional demo uses NiceGUI 4.2.0 and `meteorjson`. [GitHub releases](https://github.com/jsabak/mutant/releases) · [Changelog](CHANGELOG.md)
+**Status:** M0 through M4 are complete. Version `0.3.3` is published. The next change adds seven Playwright locator matchers to the existing inversion operator. [GitHub releases](https://github.com/jsabak/mutant/releases) · [Changelog](CHANGELOG.md)
 
 **Product name:** MUTANT — MUTANT Uncovers Testware Assumptions Nobody Tested. Primary brand color: `#D17000`. The owner selected `mutant`, Apache-2.0 and the public GitHub repository `jsabak/mutant`. The source release includes both [mascot variants](assets/branding/README.md).
 
@@ -14,7 +14,7 @@ ADR-0001 (scope), ADR-0002 (immutable SUT / incoming browser observations), ADR-
 
 ## Results and evidence
 
-`plan --discover` generates Gauge step removals and Playwright text assertion inversions from the selected spec and instrumented helper bindings. The inventory fixture supplies an independent five-case oracle. [Decision](docs/adr/ADR-0015-testware-discovery.md) · [Verification](evidence/discovery.md)
+`plan --discover` generates Gauge step removals and Playwright assertion inversions from the selected spec and instrumented helper bindings. The inventory fixture supplies an independent five-case oracle. [Decision](docs/adr/ADR-0015-testware-discovery.md) · [Verification](evidence/discovery.md)
 
 Behavior discovery expands allowlisted HTTP replacements and NiceGUI label text alternatives. The CLI plans each adapter offline, and the inventory and NiceGUI runners verify the regenerated plan before execution. [Decision](docs/adr/ADR-0016-behavior-discovery.md) · [Verification](evidence/behavior-discovery.md)
 

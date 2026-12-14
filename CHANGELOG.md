@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Discover and invert Playwright checks for field values, enabled and disabled controls, checkboxes, text fragments, attributes, and accessible names.
+
 ## 0.3.3
 
 - Discover HTTP response field omission and array item removal, configured Playwright fill changes, and adjacent Gauge action swaps.

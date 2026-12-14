@@ -14,6 +14,7 @@ from mutant.testware import (
     gauge_selection,
     gauge_step_signature,
     plan,
+    playwright_assertions,
 )
 
 SPEC = (
@@ -481,7 +482,7 @@ class TestwarePlanTests(unittest.TestCase):
             (b"-> None", b"-> side_effect()"),
             (b"page: Page", b"page: OtherPage"),
             (b"expect(page.", b"other(page."),
-            (b"to_have_text", b"to_have_value"),
+            (b"to_have_text", b"to_have_css"),
             (b".click", b".fill"),
             (b".click", b".get_by_text('Status').click"),
             (b".click(timeout=500)", b".click(timeout=duration())"),
@@ -500,6 +501,47 @@ class TestwarePlanTests(unittest.TestCase):
             plan(ACTION, PYTHON + first)
         with self.assertRaises(UnsupportedTestware):
             plan(ACTION, PYTHON.removesuffix(PYTHON.splitlines(keepends=True)[-1]))
+
+    def test_additional_playwright_matchers_invert_only_the_name(self) -> None:
+        original_call = b'to_have_text("90", timeout=500)'
+        for matcher, arguments in (
+            (b"to_have_value", b'"DE", '),
+            (b"to_be_enabled", b""),
+            (b"to_be_disabled", b""),
+            (b"to_be_checked", b""),
+            (b"to_contain_text", '"Dostępny", '.encode()),
+            (b"to_have_attribute", b'"aria-expanded", "true", '),
+            (b"to_have_accessible_name", b'"Close dialog", '),
+        ):
+            with self.subTest(matcher=matcher):
+                call = matcher + b"(" + arguments + b"timeout=500)"
+                source = PYTHON.replace(original_call, call)
+                inverse = PYTHON.replace(original_call, b"not_" + call)
+                self.assertEqual(
+                    playwright_assertions(source, "run"), (ASSERTION.site,)
+                )
+                self.assertEqual(
+                    playwright_assertions(inverse, "run"), (ASSERTION.site,)
+                )
+                self.assertEqual(apply(plan(ASSERTION, source), source), inverse)
+                self.assertEqual(apply(plan(ASSERTION, inverse), inverse), source)
+
+    def test_additional_playwright_matchers_reject_unsupported_arguments(self) -> None:
+        for call in (
+            b"to_have_value(expected)",
+            b"to_be_checked(checked=False)",
+            b"not_to_be_enabled(True)",
+            b"to_be_disabled(1)",
+            b'to_contain_text(["Available"])',
+            b'to_have_attribute("aria-expanded")',
+            b'not_to_have_attribute("aria-expanded", True)',
+            b'to_have_attribute("", "true")',
+            b'to_have_accessible_name("Close", ignore_case=True)',
+        ):
+            with self.subTest(call=call), self.assertRaises(UnsupportedTestware):
+                plan(
+                    ASSERTION, PYTHON.replace(b'to_have_text("90", timeout=500)', call)
+                )
 
     def test_confirmed_inverse_and_replay_staleness(self) -> None:
         inverse = apply(plan(ASSERTION, PYTHON), PYTHON)

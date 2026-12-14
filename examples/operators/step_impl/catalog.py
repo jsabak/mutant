@@ -10,6 +10,7 @@ from mutant.instrumentation import (
 )
 
 from .checks import check_catalog
+from .preferences import check_preferences
 from .stock import check_stock
 
 displayed: dict[str, str] = {}
@@ -57,6 +58,11 @@ def download() -> None:
 @step("Exercise visibility and count assertions")
 def catalog_assertions() -> None:
     visit(check_catalog)
+
+
+@step("Exercise preference and status assertions")
+def preference_assertions() -> None:
+    visit(check_preferences)
 
 
 @step("Exercise the stock assertion")
