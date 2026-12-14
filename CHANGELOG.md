@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Discover and invert Playwright checks for field values, enabled and disabled controls, checkboxes, text fragments, attributes, and accessible names.
 
