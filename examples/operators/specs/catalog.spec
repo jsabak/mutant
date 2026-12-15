@@ -19,6 +19,9 @@
 ## Visibility and count
 * Exercise visibility and count assertions
 
+## Preferences and status
+* Exercise preference and status assertions
+
 ## Stock label
 * Exercise the stock assertion
 

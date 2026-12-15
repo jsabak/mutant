@@ -12,7 +12,7 @@ python scripts/setup_gauge.py .quality/gauge
 python -m pip install --no-index --no-build-isolation --no-deps --require-hashes --find-links .quality/gauge -r requirements-gauge-runner.txt
 python -m playwright install chromium --only-shell
 python scripts/build_local.py .quality/local-dist
-python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.3.3-py3-none-any.whl
+python -m pip install --no-index --no-deps .quality/local-dist/mutant-0.4.0-py3-none-any.whl
 ```
 
 Set `GAUGE_HOME` to the absolute path of `.quality/gauge/gauge-home` and add the absolute path of `.quality/gauge/bin` to the front of `PATH`. For a released wheel, use the consumer guide at its Git tag to get the matching toolchain. The `mutant` project on PyPI belongs to a different tool. Supply the preinstalled browser path through `PLAYWRIGHT_BROWSERS_PATH` when needed. For an isolated Linux host library directory, pass `--browser-libs DIRECTORY` to `doctor`, `run` and `replay`.
@@ -68,7 +68,11 @@ mutant run --project examples/operators --config discovery.toml --plan-file oper
 mutant replay --project examples/operators --config discovery.toml --plan-file operator-plan.json --mutant ID --output-dir operator-replay
 ```
 
-- `discovery.playwright` also discovers inversion of `to_be_visible()` and `to_have_count(n)`, including the corresponding negated forms. Count expectations use a nonnegative literal integer.
+- `discovery.playwright` discovers inversion of the following standalone `expect(page.locator("selector"))` assertions, including their corresponding `not_to_…` forms. Each mutation changes only the matcher name and preserves the optional literal `timeout`.
+  - No positional arguments for `to_be_visible()`, `to_be_enabled()`, `to_be_disabled()`, and `to_be_checked()`.
+  - One string literal for `to_have_text`, `to_contain_text`, `to_have_value`, and `to_have_accessible_name`.
+  - Two string literals for `to_have_attribute`, with a nonempty attribute name followed by the expected value.
+  - One nonnegative integer literal for `to_have_count`.
 - `discovery.locators` takes a scenario, helper `member` and `scope`, original `site`, and a `values` list of alternate ID selectors. Use an assertion-only helper and a uniquely selected text assertion. The runtime verifies both IDs match once before and after the helper. `python.pw.assert.locator.replace` edits only the selected selector literal.
 - `discovery.gauge` takes a scenario, exact step text in `site`, zero-based `argument`, decoded `original` string, and allowed replacement `values`. An optional `oracle` declares an expected assertion failure. For explicit `[[experiments]]`, put `argument`, `original`, and `replacement` directly on a `gauge.arg.replace` declaration.
 - HTTP `values` supports integers, strings, and booleans. Each alternative must match `original` in JSON type. When the UI renders different text, set `display` to the baseline text followed by one string per alternative. An original `true` and replacement `false` can use `display = ["Available", "Unavailable"]`.

@@ -9,6 +9,15 @@
 <p>Download <span id="download"></span></p>
 <p id="order"></p>
 <ul id="products"></ul>
+<section aria-label="Preferences and status">
+  <label>Region <select id="region"><option value="DE" selected>Germany</option></select></label>
+  <label><input id="digest" type="checkbox"> Email digest</label>
+  <button id="save" type="button">Save preferences</button>
+  <button id="submit" type="button" disabled>Submit</button>
+  <p id="receipt">Payment confirmed. Reference 42.</p>
+  <button id="faq" type="button" aria-expanded="true">Details</button>
+  <button id="close" type="button" aria-label="Close dialog">×</button>
+</section>
 <script>
 fetch("/api/catalog").then(response => response.json()).then(data => {
   document.getElementById("stock").textContent = data.stock;
