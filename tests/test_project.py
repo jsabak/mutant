@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import platform
 import shutil
 import tempfile
 import unittest
@@ -314,6 +315,9 @@ class DiscoveryTests(unittest.TestCase):
                 Exit.PASS,
             )
             rows = json.loads(output.read_bytes())["experiments"]
+            self.assertEqual(
+                [row["id"] for row in rows], sorted(row["id"] for row in rows)
+            )
             self.assertEqual(
                 sorted((row["member"], row["line"], row["scope"]) for row in rows),
                 [(member, 13, "Results"), (member, 14, "Results")],
@@ -830,13 +834,38 @@ class ProjectTests(unittest.TestCase):
             self.assertTrue(original.originals_intact())
 
     def test_plan_changes_with_python_toolchain(self) -> None:
-        with patch.dict(VERSIONS, {"python": "3.12.4"}):
-            original = load_project(INVENTORY, "campaign.toml")
-        with patch.dict(VERSIONS, {"python": "3.13.17"}):
-            self.assertNotEqual(
-                original.plan_bytes(),
-                load_project(INVENTORY, "campaign.toml").plan_bytes(),
+        self.assertEqual(VERSIONS["python"], platform.python_version())
+        files = {
+            name: hashlib.sha256((INVENTORY / name).read_bytes()).hexdigest()
+            for name in (
+                "campaign.toml",
+                "manifest.json",
+                "application/index.html",
+                "application/inventory.json",
+                "specs/inventory.spec",
+                "step_impl/__init__.py",
+                "step_impl/inventory.py",
+                "step_impl/stock_helper.py",
             )
+        }
+        trial_ids: dict[str, set[str]] = {}
+        for version in ("3.12.4", "3.13.17"):
+            with (
+                self.subTest(version=version),
+                patch.dict(VERSIONS, {"python": version}),
+            ):
+                expected = canonical_id(
+                    {
+                        "files": files,
+                        "versions": VERSIONS,
+                        "extensions": {},
+                        "schema": 1,
+                    }
+                )
+                project = load_project(INVENTORY, "campaign.toml")
+                self.assertEqual(project.plan_data()["fingerprint"], expected)
+                trial_ids[version] = {trial.row.id for trial in project.trials}
+        self.assertTrue(trial_ids["3.12.4"].isdisjoint(trial_ids["3.13.17"]))
 
     def test_duplicates_cannot_inflate_the_family_denominator(self) -> None:
         with tempfile.TemporaryDirectory() as work:
