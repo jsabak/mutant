@@ -4,7 +4,7 @@ The local package runs two unmodified controls before each intervention and reco
 
 ## Install the local build
 
-Use CPython 3.12.4, Gauge CLI 1.6.35, and Playwright 1.65.2 with Chrome Headless Shell 159.0.8154.6. The [runner lock](../mutant/requirements-gauge-runner.txt) selects the matching Gauge Python plugin and GetGauge version. Create the `.quality` directory and run the [Gauge setup script](../scripts/setup_gauge.py) with a fresh staging path. Provisioning downloads the verified assets before the offline install and campaign.
+Use CPython 3.12.4 or later in the 3.12 series, or CPython 3.13, on Windows or Linux x64. The same `py3-none-any` wheel installs on both Python versions. Use Gauge CLI 1.6.35 and Playwright 1.65.2 with Chrome Headless Shell 159.0.8154.6. The [runner lock](../mutant/requirements-gauge-runner.txt) selects the matching Gauge Python plugin and GetGauge version. Create the `.quality` directory and run the [Gauge setup script](../scripts/setup_gauge.py) with a fresh staging path. Provisioning downloads the verified assets before the offline install and campaign.
 
 ```text
 python -m pip install --only-binary=:all: --require-hashes -r requirements-consumer.txt
@@ -20,6 +20,8 @@ Set `GAUGE_HOME` to the absolute path of `.quality/gauge/gauge-home` and add the
 ## Run and replay an experiment
 
 Use the [inventory fixture](../examples/inventory/campaign.toml) with the installed command from the repository root. Choose fresh paths outside the consumer project with existing parent directories.
+
+Generate a new plan after changing the Python version. The plan fingerprint records the exact interpreter version for reproducible replay.
 
 ```text
 mutant doctor --project examples/inventory

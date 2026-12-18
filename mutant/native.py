@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import platform
 import subprocess
 import sys
 import tempfile
@@ -151,8 +150,12 @@ class NativeRunner:
                 break
         else:
             raise ValueError("Gauge CLI is missing from absolute PATH entries")
+        if sys.implementation.name != "cpython" or not (
+            (3, 12, 4) <= sys.version_info[:3] < (3, 14)
+            and sys.version_info.releaselevel == "final"
+        ):
+            raise ValueError("The native runner requires CPython 3.12.4+ or 3.13")
         for tool, actual in (
-            ("python", platform.python_version()),
             ("getgauge", version("getgauge")),
             ("playwright", version("playwright")),
         ):

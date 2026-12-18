@@ -1,4 +1,4 @@
-# Local consumer toolchain, CPython 3.12 on Windows/Linux x64.
+# Local consumer toolchain, CPython 3.12 and 3.13 on Windows/Linux x64.
 -r requirements-python-base.txt
 -r requirements-gauge-base.txt
 playwright==1.65.2 \

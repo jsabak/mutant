@@ -1,6 +1,8 @@
 # Continuous integration
 
-The [foundation workflow](../../.github/workflows/foundation.yml) runs the fast checks and native consumer on Windows and Ubuntu 24.04 with CPython 3.12.4. It provisions pinned Gauge and Chromium and uses a fresh offline install for the [consumer check](../CONSUMER.md). The `PR quality gate` job fails when any upstream job fails or is skipped. Require that check on `main` after confirming its name in an actual hosted run.
+The [foundation workflow](../../.github/workflows/foundation.yml) builds one universal wheel and source archive and uploads them with `SHA256SUMS` as the `mutant-distribution` artifact. The native consumer jobs download those same files and test them offline with CPython 3.12.4 and 3.13.17 on Windows and Ubuntu 24.04. The optional NiceGUI fixture uses its separate pinned 3.12.4 environment. Fast checks and security checks run with the pinned 3.12.4 development toolchain. The `PR quality gate` job fails when any required upstream job fails or is skipped.
+
+Download `mutant-distribution` from the artifacts of a successful workflow run. The [release checklist](../RELEASE.md) covers publication.
 
 | Job | Trigger | Required checks / details |
 |---|---|---|

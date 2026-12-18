@@ -24,14 +24,10 @@ jobs:
           python -m pip install --only-binary=:all: --require-hashes -r requirements-dev.txt
       - run: python scripts/check_seed.py
       - run: python scripts/check_foundation.py
-  package:
-    name: Native consumer (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest]
+  distribution:
+    name: Build universal wheel and source archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,6 +35,42 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12.4'
+      - run: >-
+          python -m pip install --only-binary=:all: --require-hashes -r requirements-consumer.txt
+      - name: Build distribution files
+        shell: bash
+        run: |
+          SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+          export SOURCE_DATE_EPOCH
+          python scripts/build_local.py "$RUNNER_TEMP/mutant-dist"
+          cd "$RUNNER_TEMP/mutant-dist"
+          sha256sum -- *-py3-none-any.whl *.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutant-distribution
+          path: ${{ runner.temp }}/mutant-dist/
+          if-no-files-found: error
+  package:
+    name: Native consumer (${{ matrix.os }}, Python ${{ matrix.python }})
+    needs: distribution
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        python: ['3.12.4', '3.13.17']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mutant-distribution
+          path: ${{ runner.temp }}/mutant-dist
       - run: >-
           python -m pip install --only-binary=:all: --require-hashes -r requirements-consumer.txt
       - shell: pwsh
@@ -60,20 +92,20 @@ jobs:
         shell: pwsh
         run: |
           python -m pip download --only-binary=:all: --require-hashes -r requirements-consumer.txt --dest (Join-Path $env:MUTANT_CI 'wheelhouse')
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          exit $LASTEXITCODE
+      - name: Stage optional NiceGUI fixture wheels
+        if: matrix.python == '3.12.4'
+        shell: pwsh
+        run: |
           python -m pip download --only-binary=:all: -r examples/nicegui_demo/requirements.txt --dest (Join-Path $env:MUTANT_CI 'nicegui-wheels')
           exit $LASTEXITCODE
-      - name: Verify the release from a clean offline environment
+      - name: Verify the wheel from a clean offline environment
         shell: pwsh
         env:
           PIP_NO_INDEX: '1'
         run: |
           $stage = $env:MUTANT_CI
-          $env:SOURCE_DATE_EPOCH = git show -s --format=%ct HEAD
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $dist = Join-Path $stage 'dist'
-          python scripts/build_local.py $dist
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dist = Join-Path $env:RUNNER_TEMP 'mutant-dist'
           $venv = Join-Path $stage 'venv'
           python -m venv $venv
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -94,7 +126,15 @@ jobs:
           & $consumer scripts/check_next_operators.py --python $consumer --work (Join-Path $stage 'booking-work') --artifacts (Join-Path $stage 'booking-evidence')
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $consumer -I scripts/check_web_boundary.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          exit $LASTEXITCODE
+      - name: Verify the optional NiceGUI fixture offline
+        if: matrix.python == '3.12.4'
+        shell: pwsh
+        env:
+          PIP_NO_INDEX: '1'
+        run: |
+          $stage = $env:MUTANT_CI
+          $consumer = Join-Path (Join-Path $stage 'venv') $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
           $fixture = Join-Path $stage 'nicegui-venv'
           python -m venv $fixture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -104,6 +144,15 @@ jobs:
           & $fixturePython -m pip check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $consumer scripts/check_nicegui.py --app-python $fixturePython --output (Join-Path $stage 'nicegui-evidence')
+          exit $LASTEXITCODE
+      - name: Verify source archive installation offline
+        shell: pwsh
+        env:
+          PIP_NO_INDEX: '1'
+        run: |
+          $consumer = Join-Path (Join-Path $env:MUTANT_CI 'venv') $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
+          $dist = Join-Path $env:RUNNER_TEMP 'mutant-dist'
+          $env:SOURCE_DATE_EPOCH = git show -s --format=%ct HEAD
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $source = Get-ChildItem -LiteralPath $dist -Filter '*.tar.gz' -File | Select-Object -First 1
           & $consumer -m pip install --no-index --no-build-isolation --no-deps --force-reinstall $source.FullName
@@ -148,11 +197,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     if: always()
-    needs: [fast, package, assurance]
+    needs: [fast, distribution, package, assurance]
     env:
       FAST: ${{ needs.fast.result }}
+      DISTRIBUTION: ${{ needs.distribution.result }}
       PACKAGE: ${{ needs.package.result }}
       ASSURANCE: ${{ needs.assurance.result }}
     steps:
       - shell: bash
-        run: test "$FAST" = success && test "$PACKAGE" = success && test "$ASSURANCE" = success
+        run: test "$FAST" = success && test "$DISTRIBUTION" = success && test "$PACKAGE" = success && test "$ASSURANCE" = success
