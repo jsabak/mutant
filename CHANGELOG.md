@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Build a universal wheel in GitHub Actions and verify it with CPython 3.12 and 3.13 on Windows and Ubuntu.
+
 ## 0.4.0
 
 - Discover and invert Playwright checks for field values, enabled and disabled controls, checkboxes, text fragments, attributes, and accessible names.

@@ -3,6 +3,7 @@
 import ast
 import hashlib
 import json
+import platform
 import re
 import tomllib
 from dataclasses import dataclass, replace
@@ -33,7 +34,7 @@ from .workspace import checked_directory, read_member, relative_member, spec_mem
 SPEC_PATTERN = r"specs/[a-zA-Z0-9_-]+\.spec"
 STEP_PATTERN = r"step_impl/[a-zA-Z0-9_-]+\.py"
 VERSIONS = {
-    "python": "3.12.4",
+    "python": platform.python_version(),
     "gauge": "1.6.35",
     "getgauge": GETGAUGE_VERSION,
     "playwright": "1.65.2",

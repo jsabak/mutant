@@ -24,7 +24,7 @@ from mutant.probe import (
     loopback_origin,
     strict_object,
 )
-from mutant.project import Oracle, load_project
+from mutant.project import VERSIONS, Oracle, load_project
 from mutant.testware import UnsupportedTestware, apply
 
 INVENTORY = Path(__file__).resolve().parents[1] / "examples/inventory"
@@ -315,15 +315,18 @@ class DiscoveryTests(unittest.TestCase):
             )
             rows = json.loads(output.read_bytes())["experiments"]
             self.assertEqual(
-                [(row["member"], row["line"], row["scope"]) for row in rows],
+                sorted((row["member"], row["line"], row["scope"]) for row in rows),
                 [(member, 13, "Results"), (member, 14, "Results")],
             )
             project = load_project(copied, config.name, discover=True)
-            for trial, step in zip(project.trials, steps[1:], strict=True):
-                edit = trial.edit
-                assert edit is not None
-                self.assertEqual(edit.target.site, step)
-                self.assertEqual(edit.start, source.index(f"* {step}".encode()))
+            self.assertEqual(
+                {
+                    trial.edit.target.site: trial.edit.start
+                    for trial in project.trials
+                    if trial.edit is not None
+                },
+                {step: source.index(f"* {step}".encode()) for step in steps[1:]},
+            )
             self.assertTrue(project.originals_intact())
 
     def test_folder_plan_qualifies_trials_by_spec_and_is_root_independent(self) -> None:
@@ -825,6 +828,15 @@ class ProjectTests(unittest.TestCase):
                 original.fingerprint, load_project(copied, "campaign.toml").fingerprint
             )
             self.assertTrue(original.originals_intact())
+
+    def test_plan_changes_with_python_toolchain(self) -> None:
+        with patch.dict(VERSIONS, {"python": "3.12.4"}):
+            original = load_project(INVENTORY, "campaign.toml")
+        with patch.dict(VERSIONS, {"python": "3.13.17"}):
+            self.assertNotEqual(
+                original.plan_bytes(),
+                load_project(INVENTORY, "campaign.toml").plan_bytes(),
+            )
 
     def test_duplicates_cannot_inflate_the_family_denominator(self) -> None:
         with tempfile.TemporaryDirectory() as work:

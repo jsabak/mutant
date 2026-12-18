@@ -1,6 +1,6 @@
 # Project state — living handoff
 
-**Status:** M0 through M4 are complete. Version `0.3.3` is the latest published release. The `0.4.0` release candidate adds seven Playwright locator matchers to the existing inversion operator. [GitHub releases](https://github.com/jsabak/mutant/releases) · [Changelog](CHANGELOG.md)
+**Status:** M0 through M4 are complete. Version `0.4.0` adds seven Playwright locator matchers to the existing inversion operator. The next change builds the universal wheel in GitHub Actions and checks CPython 3.12 and 3.13. [GitHub releases](https://github.com/jsabak/mutant/releases) · [Changelog](CHANGELOG.md)
 
 **Product name:** MUTANT — MUTANT Uncovers Testware Assumptions Nobody Tested. Primary brand color: `#D17000`. The owner selected `mutant`, Apache-2.0 and the public GitHub repository `jsabak/mutant`. The source release includes both [mascot variants](assets/branding/README.md).
 

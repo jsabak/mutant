@@ -18,7 +18,7 @@ SPEC = "specs/availability.spec"
 STEPS = "step_impl/nicegui_steps.py"
 SCENARIOS = ("Visibility oracle", "Value oracle")
 ORACLE_STEP = "The availability label shows seven items"
-VERSIONS_USED = {**VERSIONS, "nicegui": "4.1.0"}
+VERSIONS_USED = {**VERSIONS, "python": "3.12.4", "nicegui": "4.1.0"}
 DISCOVERY_LIMITS = Limits(seconds=300, experiment_seconds=45, max_mutants=20)
 
 
